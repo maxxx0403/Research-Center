@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, X, Trash2, AlertCircle, FlaskConical, Package, Users, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, FileDown, MessageSquare, Download, Printer, RefreshCw, PackageCheck, PackageOpen } from 'lucide-react';
+import { Check, X, Trash2, AlertCircle, FlaskConical, Package, Users, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, FileDown, MessageSquare, RefreshCw, PackageCheck, PackageOpen } from 'lucide-react';
 import RowActions, { ItemCancelControls, SelectedCancelBar, useCancelSelection } from '@/components/RowActions';
 import StatusBadge, { BorrowInfo } from '@/components/StatusBadge';
 import { toast } from 'sonner';
@@ -15,6 +15,7 @@ import ReservationMessagesPanel from '@/components/ReservationMessagesPanel';
 import { logReservationAction } from '@/lib/activityLog';
 import { downloadReservationsExcel, printReservations } from '@/lib/exportReservations';
 import ReservationMonthFilter from '@/components/ReservationMonthFilter';
+import { FilterToolbar, ExportPrintButtons, ToolbarSearch, toolbarSelectCls } from '@/components/MonthFilter';
 import { isInMonth, monthLabel, monthRangeISO } from '@/lib/monthRange';
 import { matchesStakeholderGroup, stakeholderTypesOf, stakeholderGroupLabel } from '@/lib/stakeholder';
 
@@ -505,8 +506,8 @@ const Reservations = () => {
   return (
     <div className="space-y-6">
 
-      {/* Header and Tab Navigation */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border">
+      {/* Tabs */}
+      <div className="flex border-b border-border">
         <div className="flex gap-1">
           {[
             { key: 'lab', label: 'Laboratories', icon: FlaskConical, count: filteredLabGroups.length },
@@ -525,91 +526,79 @@ const Reservations = () => {
             </button>
           ))}
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-        <ReservationMonthFilter
-          value={month}
-          onChange={(value) => { setMonth(value); setPage(1); }}
-          stakeholder={stakeholder}
-          onStakeholderChange={(value) => { setStakeholder(value); setPage(1); }}
-        />
-        </div>
       </div>
 
-      {/* Export / print the list (current tab + current filters) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 -mt-2">
-        {month || stakeholder !== 'all' ? (
-          <p className="text-xs text-muted-foreground flex-1 min-w-[220px]">
+      {/* Filters (left) + search, status, Export Excel, Print (right) */}
+      <FilterToolbar
+        filters={
+          <ReservationMonthFilter
+            value={month}
+            onChange={(value) => { setMonth(value); setPage(1); }}
+            stakeholder={stakeholder}
+            onStakeholderChange={(value) => { setStakeholder(value); setPage(1); }}
+          />
+        }
+        actions={
+          <>
+            {
+            tab === 'lab' ? (
+              <>
+                <ToolbarSearch
+                  value={labSearch}
+                  onChange={(v) => { setLabSearch(v); setPage(1); }}
+                  placeholder="Search name / email…"
+                />
+                <select
+                  aria-label="Status"
+                  value={labFilterStatus}
+                  onChange={(e) => { setLabFilterStatus(e.target.value); setPage(1); }}
+                  className={toolbarSelectCls}
+                >
+                  <option value="">All status</option>
+                  {['pending', 'reserved', 'in_use', 'completed', 'cancelled', 'rejected'].map((s) => (
+                    <option key={s} value={s}>{s.replace('_', ' ')}</option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <ToolbarSearch
+                  value={eqSearch}
+                  onChange={(v) => { setEqSearch(v); setPage(1); }}
+                  placeholder="Search researcher / equipment…"
+                />
+                <select
+                  aria-label="Status"
+                  value={eqFilterStatus}
+                  onChange={(e) => { setEqFilterStatus(e.target.value); setPage(1); }}
+                  className={toolbarSelectCls}
+                >
+                  <option value="">All status</option>
+                  {['pending', 'reserved', 'in_use', 'completed', 'cancelled', 'rejected'].map((s) => (
+                    <option key={s} value={s}>{s.replace('_', ' ')}</option>
+                  ))}
+                </select>
+              </>
+            )
+            }
+            <ExportPrintButtons
+              onExport={() => handleExport('excel')}
+              onPrint={() => handleExport('print')}
+              exporting={exportingFile === 'excel'}
+              printing={exportingFile === 'print'}
+              disabled={labLoading || eqLoading}
+            />
+          </>
+        }
+        note={(month || stakeholder !== 'all') && (
+          <>
             Showing reservations
             {month && <> scheduled in <span className="font-semibold text-foreground">{monthLabel(month)}</span></>}
             {stakeholder !== 'all' && <> from <span className="font-semibold text-foreground">{stakeholderGroupLabel(stakeholder)}</span> stakeholders</>}
             . Export Excel and Print use the same filter and the tab you are viewing.
-          </p>
-        ) : <span />}
-        <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
-          {tab === 'lab' ? (
-            <>
-              <input
-                aria-label="Search"
-                value={labSearch}
-                onChange={(e) => { setLabSearch(e.target.value); setPage(1); }}
-                placeholder="Search name / email…"
-                className="w-48 sm:w-60 px-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary"
-              />
-              <select
-                aria-label="Status"
-                value={labFilterStatus}
-                onChange={(e) => { setLabFilterStatus(e.target.value); setPage(1); }}
-                className="px-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground"
-              >
-                <option value="">All status</option>
-                {['pending', 'reserved', 'in_use', 'completed', 'cancelled', 'rejected'].map((s) => (
-                  <option key={s} value={s}>{s.replace('_', ' ')}</option>
-                ))}
-              </select>
-            </>
-          ) : (
-            <>
-              <input
-                aria-label="Search"
-                value={eqSearch}
-                onChange={(e) => { setEqSearch(e.target.value); setPage(1); }}
-                placeholder="Search researcher / equipment…"
-                className="w-48 sm:w-60 px-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary"
-              />
-              <select
-                aria-label="Status"
-                value={eqFilterStatus}
-                onChange={(e) => { setEqFilterStatus(e.target.value); setPage(1); }}
-                className="px-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground"
-              >
-                <option value="">All status</option>
-                {['pending', 'reserved', 'in_use', 'completed', 'cancelled', 'rejected'].map((s) => (
-                  <option key={s} value={s}>{s.replace('_', ' ')}</option>
-                ))}
-              </select>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => handleExport('excel')}
-            disabled={!!exportingFile || labLoading || eqLoading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
-          >
-            <Download className="w-4 h-4" />
-            {exportingFile === 'excel' ? 'Exporting…' : 'Export Excel'}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleExport('print')}
-            disabled={!!exportingFile || labLoading || eqLoading}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border border-border bg-card text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            <Printer className="w-4 h-4" />
-            {exportingFile === 'print' ? 'Preparing…' : 'Print'}
-          </button>
-        </div>
-      </div>
+          </>
+        )}
+      />
 
       {/* ── LABORATORY RESERVATIONS ── */}
       {tab === 'lab' && (

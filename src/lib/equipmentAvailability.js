@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { manilaInputToISO } from '@/lib/timezone';
 import { findDuplicateEquipment } from '@/lib/catalogValidation';
+import { downloadExcelReport, printReport, generatedOnText } from '@/lib/exportReservations';
 
 export const fetchEquipmentAvailability = async (requests) => {
   const validRequests = (requests || []).filter(
@@ -93,6 +94,98 @@ const unitsIf = (item, status) => (item?.status === status ? Number(item.quantit
 export const underRepairCountOf = (item) => unitsIf(item, 'under_repair');
 export const damagedCountOf = (item) => unitsIf(item, 'damaged');
 export const maintenanceCountOf = (item) => unitsIf(item, 'maintenance');
+
+// ---------------------------------------------------------------------------
+// Equipment list: Export Excel + Print (inventory monitoring)
+// ---------------------------------------------------------------------------
+const STOCK_TEXT = { ok: 'OK', low: 'Low stock', out: 'Out of stock' };
+
+/**
+ * One report sheet of the equipment list exactly as filtered on the page.
+ * items: equipment rows (with laboratories), stock: live stock from useCurrentEquipmentStock.
+ * opts.labLabel / opts.search describe the filter used (shown at the top).
+ */
+const equipmentListSheet = (items, stock, { labLabel = 'All Laboratories', search = '' } = {}) => {
+  const rows = items.map((e) => {
+    const available = availableNowOf(e, stock);
+    const level = stockLevelOf(e, stock);
+    return {
+      name: e.name || '',
+      category: e.category || '',
+      brand: e.brand || '',
+      model: e.model || '',
+      lab: e.laboratories ? `${e.laboratories.lab_code} - ${e.laboratories.lab_name}` : '',
+      total: Number(e.quantity) || 0,
+      available: available ?? (Number(e.quantity) || 0),
+      inUse: inUseNowOf(e, stock),
+      underRepair: underRepairCountOf(e),
+      damaged: damagedCountOf(e),
+      maintenance: maintenanceCountOf(e),
+      minQty: lowStockLevelOf(e),
+      stock: isOutOfService(e) ? '—' : STOCK_TEXT[level],
+      status: equipmentStatusLabel(e.status || 'available'),
+      weekend: e.allow_non_official_hours ? 'Yes' : 'No',
+    };
+  });
+  const sum = (key) => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+  const countIf = (fn) => items.filter(fn).length;
+  return {
+    name: 'Equipment List',
+    title: 'Equipment Inventory List',
+    info: [
+      ['Laboratory', labLabel],
+      ...(search ? [['Search', search]] : []),
+      ['Stock as of', `${generatedOnText()} (PH Time)`],
+      ['Equipment Items', rows.length],
+    ],
+    summaryTitle: 'Inventory Summary',
+    summary: [
+      { label: 'Total Units', value: sum('total'), bold: true },
+      { label: 'Available Now', value: sum('available') },
+      { label: 'Borrowed / In Use', value: sum('inUse') },
+      { label: 'Under Repair', value: sum('underRepair') },
+      { label: 'Lost or Damaged', value: sum('damaged') },
+      { label: 'For Maintenance', value: sum('maintenance') },
+      { label: 'Items with Low Stock', value: countIf((e) => stockLevelOf(e, stock) === 'low') },
+      { label: 'Items Out of Stock', value: countIf((e) => stockLevelOf(e, stock) === 'out') },
+    ],
+    columns: [
+      { header: 'Equipment', key: 'name', width: 28 },
+      { header: 'Category', key: 'category', width: 20 },
+      { header: 'Brand', key: 'brand', width: 16 },
+      { header: 'Model', key: 'model', width: 16 },
+      { header: 'Laboratory', key: 'lab', width: 32 },
+      { header: 'Total Qty', key: 'total', width: 10 },
+      { header: 'Available Now', key: 'available', width: 12 },
+      { header: 'In Use', key: 'inUse', width: 9 },
+      { header: 'Under Repair', key: 'underRepair', width: 11 },
+      { header: 'Lost / Damaged', key: 'damaged', width: 12 },
+      { header: 'For Maintenance', key: 'maintenance', width: 13 },
+      { header: 'Min. Qty', key: 'minQty', width: 9 },
+      { header: 'Stock Alert', key: 'stock', width: 13 },
+      { header: 'Status', key: 'status', width: 18 },
+      { header: 'Fri–Sun', key: 'weekend', width: 9 },
+    ],
+    rows,
+    emptyText: 'No equipment found.',
+  };
+};
+
+const todayFileStamp = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+/** Downloads the equipment list (as filtered) as a print-ready Excel file. */
+export const downloadEquipmentListExcel = async (items, stock, opts) => {
+  await downloadExcelReport({
+    fileName: `equipment-list_${todayFileStamp()}.xlsx`,
+    sheets: [equipmentListSheet(items, stock, opts)],
+  });
+};
+
+/** Opens the print dialog with the same equipment list. */
+export const printEquipmentList = (items, stock, opts) => {
+  printReport({ title: 'Equipment Inventory List', sheets: [equipmentListSheet(items, stock, opts)] });
+};
 
 // ---------------------------------------------------------------------------
 // Same equipment in the same laboratory: add to quantity instead of a new row

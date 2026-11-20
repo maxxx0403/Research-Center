@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Search, Plus, X, Pencil, Trash2, AlertTriangle, RefreshCw, CalendarCheck } from 'lucide-react';
+import { Plus, X, Pencil, Trash2, AlertTriangle, RefreshCw, CalendarCheck } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialToggle';
@@ -9,10 +9,11 @@ import { useAuth } from '@/contexts/AuthContext';
 import { logCatalogAction } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, downloadEquipmentListExcel, printEquipmentList, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel } from '@/lib/equipmentAvailability';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
 import { EQUIPMENT_CATEGORIES, categoryOf } from '@/lib/equipmentCategories';
+import { FilterToolbar, ExportPrintButtons, ToolbarSearch, toolbarSelectCls } from '@/components/MonthFilter';
 
 const ACTIVE_STATUSES = ['pending', 'reserved', 'in_use'];
 const EQUIPMENT_PER_PAGE = 20;
@@ -73,6 +74,17 @@ const AdminEquipment = () => {
     const matchesLab = !selectedLab || e.laboratories && labs.find((l) => l.id === selectedLab)?.lab_code === e.laboratories.lab_code;
     return matchesSearch && matchesLab;
   });
+  // Export Excel / Print: the list exactly as filtered on the page (all pages)
+  const [exporting, setExporting] = useState(false);
+  const selectedLabRow = labs.find((l) => l.id === selectedLab);
+  const listOpts = { labLabel: selectedLabRow ? `${selectedLabRow.lab_code} - ${selectedLabRow.lab_name}` : 'All Laboratories', search: search.trim() };
+  const exportList = async () => {
+    setExporting(true);
+    try { await downloadEquipmentListExcel(filtered, stock, listOpts); }
+    catch (err) { console.error('Export failed:', err); toast.error('Could not export the equipment list. Please try again.'); }
+    finally { setExporting(false); }
+  };
+
   const pageCount = Math.max(1, Math.ceil(filtered.length / EQUIPMENT_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
   const paginatedEquipment = filtered.slice(
@@ -230,31 +242,41 @@ const AdminEquipment = () => {
 
   return (
     <div className="space-y-5">
-      <div className="bg-card rounded-xl shadow-card p-4">
-        <div className="flex flex-wrap gap-3 items-end">
-          <div className="flex-1 min-w-[180px]">
-            <label className="block text-xs font-semibold text-muted-foreground mb-1">Search</label>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Equipment name or brand…" className="w-full pl-10 pr-4 py-2 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary" />
-            </div>
-          </div>
-          <div className="min-w-[200px]">
-            <label className="block text-xs font-semibold text-muted-foreground mb-1">Laboratory</label>
-            <select value={selectedLab} onChange={(e) => { setSelectedLab(Number(e.target.value)); setPage(1); }} className="w-full px-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground">
+      <FilterToolbar
+        filters={
+          <>
+            <ToolbarSearch
+              value={search}
+              onChange={(v) => { setSearch(v); setPage(1); }}
+              placeholder="Equipment name or brand…"
+              className="w-full sm:w-64"
+            />
+            <select
+              aria-label="Laboratory"
+              value={selectedLab}
+              onChange={(e) => { setSelectedLab(Number(e.target.value)); setPage(1); }}
+              className={`${toolbarSelectCls} w-full sm:w-auto sm:max-w-[280px]`}
+            >
               <option value={0}>All Laboratories</option>
               {labs.map((l) => <option key={l.id} value={l.id}>{l.lab_code} - {l.lab_name}</option>)}
             </select>
-          </div>
-          {/* second row, pushed to the right (under the Laboratory dropdown) */}
-          <div className="w-full flex flex-wrap items-center justify-end gap-3">
+          </>
+        }
+        actions={
+          <>
             <NonOfficialBulk count={filtered.length} disabled={filtered.length === 0} onAll={setAllNonOfficial} />
-            <button onClick={openAdd} className="gradient-primary text-primary-foreground px-4 py-2 rounded-xl font-semibold text-sm border-none cursor-pointer hover:-translate-y-0.5 hover:shadow-lg transition-all inline-flex items-center gap-2 whitespace-nowrap">
+            <ExportPrintButtons
+              onExport={exportList}
+              onPrint={() => printEquipmentList(filtered, stock, listOpts)}
+              exporting={exporting}
+              disabled={loading || filtered.length === 0}
+            />
+            <button onClick={openAdd} className="h-10 gradient-primary text-primary-foreground px-4 rounded-lg font-semibold text-sm border-none cursor-pointer hover:shadow-lg transition-all inline-flex items-center gap-2 whitespace-nowrap">
               <Plus className="w-4 h-4" /> Add Equipment
             </button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <EquipmentStockAlert items={filtered} stock={stock} />
 

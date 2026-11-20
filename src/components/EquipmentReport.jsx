@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { History, Download, Printer, Search, Boxes, CheckCircle2, Activity, CalendarClock, AlertOctagon, Wrench, Hammer, Package, Repeat } from 'lucide-react';
+import { History, Boxes, CheckCircle2, Activity, CalendarClock, AlertOctagon, Wrench, Hammer, Package, Repeat } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { currentMonthManila, monthLabel, monthRangeISO, shortDateManila } from '@/lib/monthRange';
 import { fetchAllPages } from '@/lib/fetchAllPages';
@@ -10,6 +10,7 @@ import { EquipmentStockAlert } from '@/components/StatusBadge';
 import { UsageHistoryDialog, historySheetRows } from '@/components/LaboratoryReport';
 import { downloadExcelReport, excelFileName, generatedOnText, printReport, reportInfo } from '@/lib/exportReservations';
 import { availableNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, OUT_OF_SERVICE_STATUSES } from '@/lib/equipmentAvailability';
+import { ExportPrintButtons, ToolbarSearch } from '@/components/MonthFilter';
 
 
 /**
@@ -286,31 +287,8 @@ const EquipmentReport = ({ roomIds = [], month = currentMonthManila(), stakehold
         <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-heading text-sm font-bold">Equipment Used <span className="text-muted-foreground font-semibold">· {monthLabel(month)}</span></h2>
           <div className="flex flex-wrap items-center gap-2 ml-auto justify-end">
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search equipment…"
-                className="pl-9 pr-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary w-52"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={exportExcel}
-              disabled={loading || !inventoryLoaded || exporting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}
-            </button>
-            <button
-              type="button"
-              onClick={printEquipmentReport}
-              disabled={loading || !inventoryLoaded || exporting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Printer className="w-4 h-4" /> Print
-            </button>
+            <ToolbarSearch value={search} onChange={setSearch} placeholder="Search equipment…" className="w-full sm:w-56" />
+            <ExportPrintButtons onExport={exportExcel} onPrint={printEquipmentReport} exporting={exporting} disabled={loading || !inventoryLoaded} />
           </div>
         </div>
 
@@ -367,7 +345,7 @@ const EquipmentReport = ({ roomIds = [], month = currentMonthManila(), stakehold
                         {(r.brand || r.model) && <div className="text-xs text-muted-foreground">{[r.brand, r.model].filter(Boolean).join(' · ')}</div>}
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        <code className="bg-muted px-1.5 py-0.5 rounded">{r.laboratories?.lab_code || '—'}</code>
+                        <code className="bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">{r.laboratories?.lab_code || '—'}</code>
                       </td>
                       <td className="px-4 py-3 font-semibold">{r.total}</td>
                       <td className="px-4 py-3">{r.units}</td>
@@ -526,7 +504,6 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
   };
 
   const th = 'px-4 py-2.5 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider';
-  const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
   const Section = ({ title, subtitle, children }) => (
     <div className="border-t border-border">
       <div className="px-6 pt-4 pb-2">
@@ -556,8 +533,7 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
             <p className="text-xs text-muted-foreground">Returns and stock alerts: {monthLabel(month)}</p>
           </div>
           <div className="flex gap-2 ml-auto justify-end">
-            <button type="button" onClick={exportExcel} disabled={loading || exporting} className={btn}><Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}</button>
-            <button type="button" onClick={() => printReport({ title: 'Lost, Damaged & Frequently Unavailable Equipment', sheets: buildSheets() })} disabled={loading} className={btn}><Printer className="w-4 h-4" /> Print</button>
+            <ExportPrintButtons onExport={exportExcel} onPrint={() => printReport({ title: 'Lost, Damaged & Frequently Unavailable Equipment', sheets: buildSheets() })} exporting={exporting} disabled={loading} />
           </div>
         </div>
         {loading ? (

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Search, Printer, History, X } from 'lucide-react';
+import { History, X } from 'lucide-react';
 import StatusBadge from '@/components/StatusBadge';
 import { supabase } from '@/integrations/supabase/client';
 import { currentMonthManila, monthLabel, monthRangeISO, shortDateManila } from '@/lib/monthRange';
@@ -8,6 +8,7 @@ import { fetchAllPages } from '@/lib/fetchAllPages';
 import { downloadExcelReport, excelFileName, printReport, reportInfo } from '@/lib/exportReservations';
 import { USED_STATUSES } from '@/lib/reportUsage';
 import { matchesStakeholderGroup, stakeholderGroupLabel } from '@/lib/stakeholder';
+import { ExportPrintButtons, ToolbarSearch } from '@/components/MonthFilter';
 
 
 /**
@@ -277,31 +278,8 @@ const LaboratoryReport = ({ roomIds = [], month = currentMonthManila(), stakehol
         <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-heading text-sm font-bold">Laboratories Used <span className="text-muted-foreground font-semibold">· {monthLabel(month)}</span></h2>
           <div className="flex flex-wrap items-center gap-2 ml-auto justify-end">
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search laboratory…"
-                className="pl-9 pr-3 py-2 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary w-52"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={exportExcel}
-              disabled={loading || exporting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}
-            </button>
-            <button
-              type="button"
-              onClick={printLabReport}
-              disabled={loading || exporting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <Printer className="w-4 h-4" /> Print
-            </button>
+            <ToolbarSearch value={search} onChange={setSearch} placeholder="Search laboratory…" className="w-full sm:w-56" />
+            <ExportPrintButtons onExport={exportExcel} onPrint={printLabReport} exporting={exporting} disabled={loading} />
           </div>
         </div>
 
@@ -356,7 +334,7 @@ const LaboratoryReport = ({ roomIds = [], month = currentMonthManila(), stakehol
                         {r.floor && <div className="text-xs text-muted-foreground">{r.floor}</div>}
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        <code className="bg-muted px-1.5 py-0.5 rounded">{r.lab_code || '—'}</code>
+                        <code className="bg-muted px-1.5 py-0.5 rounded whitespace-nowrap">{r.lab_code || '—'}</code>
                       </td>
                       <td className="px-4 py-3 font-semibold">{r.total}</td>
                       <td className="px-4 py-3 text-success font-semibold">{r.completed}</td>
@@ -503,7 +481,6 @@ export const FacilitiesReport = ({ roomIds = [] }) => {
   };
 
   const th = 'px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider';
-  const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-semibold text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -521,8 +498,7 @@ export const FacilitiesReport = ({ roomIds = [] }) => {
             <p className="text-xs text-muted-foreground">Live · right now and the rest of today</p>
           </div>
           <div className="flex gap-2 ml-auto justify-end">
-            <button type="button" onClick={exportExcel} disabled={loading || exporting} className={btn}><Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}</button>
-            <button type="button" onClick={() => printReport({ title: 'Available Laboratory Facilities', sheets: [buildSheet()] })} disabled={loading} className={btn}><Printer className="w-4 h-4" /> Print</button>
+            <ExportPrintButtons onExport={exportExcel} onPrint={() => printReport({ title: 'Available Laboratory Facilities', sheets: [buildSheet()] })} exporting={exporting} disabled={loading} />
           </div>
         </div>
         {loading ? (

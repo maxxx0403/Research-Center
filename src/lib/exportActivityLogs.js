@@ -1,5 +1,5 @@
 import { APP_TIMEZONE } from '@/lib/timezone';
-import { downloadExcelReport, excelFileName, reportInfo } from '@/lib/exportReservations';
+import { downloadExcelReport, printReport, excelFileName, reportInfo } from '@/lib/exportReservations';
 
 const formatTimestamp = (value) => {
   if (!value) return '';
@@ -20,10 +20,10 @@ const actionLabel = (action) =>
   (action || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 /**
- * Downloads the activity logs as a print-ready Excel file:
+ * One report sheet for the activity logs:
  * title, dates covered, date generated, a count per action, then every log.
  */
-export const downloadActivityLogsExcel = async (logs, month) => {
+const activityLogsSheet = (logs, month) => {
   const counts = new Map();
   logs.forEach((log) => {
     const key = actionLabel(log.action) || 'Other';
@@ -36,9 +36,7 @@ export const downloadActivityLogsExcel = async (logs, month) => {
     { label: 'Total', value: logs.length, bold: true },
   ];
 
-  await downloadExcelReport({
-    fileName: excelFileName('activity-logs', month),
-    sheets: [{
+  return {
       name: 'Activity Logs',
       title: 'Activity Logs Report',
       info: reportInfo({ month, extra: [['Total Activities', logs.length]] }),
@@ -61,6 +59,18 @@ export const downloadActivityLogsExcel = async (logs, month) => {
         floor: log.floor || '',
       })),
       emptyText: 'No activity found.',
-    }],
+  };
+};
+
+/** Downloads the activity logs as a print-ready Excel file. */
+export const downloadActivityLogsExcel = async (logs, month) => {
+  await downloadExcelReport({
+    fileName: excelFileName('activity-logs', month),
+    sheets: [activityLogsSheet(logs, month)],
   });
+};
+
+/** Opens the print dialog with the same activity logs report. */
+export const printActivityLogs = (logs, month) => {
+  printReport({ title: 'Activity Logs Report', sheets: [activityLogsSheet(logs, month)] });
 };

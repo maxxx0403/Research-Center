@@ -356,16 +356,30 @@ const PRINT_CSS = `
   .summary div { border: 1px solid #999; border-radius: 4px; padding: 4px 8px; font-size: 9px; }
   .summary b { font-size: 11px; margin-left: 4px; }
   .summary .total { background: #dcfce7; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  table { width: 100%; border-collapse: collapse; table-layout: auto; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   thead { display: table-header-group; }
   tr { page-break-inside: avoid; }
-  th, td { border: 1px solid #999; padding: 3px 4px; text-align: left; vertical-align: top; word-wrap: break-word; overflow-wrap: anywhere; }
+  th, td { border: 1px solid #999; padding: 3px 4px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-break: normal; hyphens: manual; }
   th { background: #166534; color: #fff; font-weight: bold; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .empty { padding: 20px; text-align: center; color: #555; }
   .section + .section { page-break-before: always; }
 `;
 
 const sectionHtml = (def) => {
+  // Fixed column widths (same proportions as the Excel columns) so the table always fits the
+  // page width: long text wraps inside its own column instead of pushing columns off the page
+  // or squeezing dates into one character per line.
+  const longestWord = (c) => [c.header, ...(def.rows || []).map((r) => r[c.key])].reduce(
+    (max, v) => String(v ?? '').split(/\s+/).reduce((m, w) => Math.max(m, w.length), max),
+    0,
+  );
+  // Width in characters: like the Excel column but capped (long text wraps), and at least the
+  // longest single word so words like "Researcher" or "Completed" are not split in two.
+  const widths = def.columns.map((c) => Math.max(Math.min(widthFor(c, def.rows || []), 16), Math.min(longestWord(c) + 3, 15)));
+  const totalWidth = widths.reduce((a, b) => a + b, 0) || 1;
+  // An A4 landscape page fits about 200 characters at 8px. Wider tables use a slightly smaller font.
+  const fontPx = totalWidth > 200 ? Math.max(7, (8 * 200) / totalWidth).toFixed(1) : 8;
+  const cols = widths.map((w) => `<col style="width:${((w / totalWidth) * 100).toFixed(2)}%">`).join('');
   const head = def.columns.map((c) => `<th>${esc(c.header)}</th>`).join('');
   const body = def.rows?.length
     ? def.rows.map((r) => `<tr>${def.columns.map((c) => `<td>${esc(r[c.key])}</td>`).join('')}</tr>`).join('')
@@ -380,7 +394,7 @@ const sectionHtml = (def) => {
   <h1>${esc(def.title)}</h1>
   <p class="meta">${info}</p>
   ${summary}
-  <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+  <table style="font-size:${fontPx}px"><colgroup>${cols}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
 </div>`;
 };
 

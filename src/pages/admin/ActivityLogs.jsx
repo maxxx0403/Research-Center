@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Download } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import MonthFilter from '@/components/MonthFilter';
+import MonthFilter, { FilterToolbar, ExportPrintButtons } from '@/components/MonthFilter';
 import { currentMonthManila, monthLabel, monthRangeISO } from '@/lib/monthRange';
 import { fetchAllPages } from '@/lib/fetchAllPages';
-import { downloadActivityLogsExcel } from '@/lib/exportActivityLogs';
+import { downloadActivityLogsExcel, printActivityLogs } from '@/lib/exportActivityLogs';
+import CatalogPagination from '@/components/CatalogPagination';
+
+const LOGS_PER_PAGE = 20;
 
 const ActivityLogs = () => {
   const [logs, setLogs] = useState([]);
@@ -12,6 +14,7 @@ const ActivityLogs = () => {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const [month, setMonth] = useState(currentMonthManila);
+  const [page, setPage] = useState(1);
 
   const fetchLogs = useCallback(async () => {
     setLoading(true);
@@ -54,23 +57,29 @@ const ActivityLogs = () => {
     }
   };
 
+  // 20 logs per page; the newest are on page 1. Export / Print still include every log.
+  const pageCount = Math.max(1, Math.ceil(logs.length / LOGS_PER_PAGE));
+  const currentPage = Math.min(page, pageCount);
+  const pageLogs = logs.slice((currentPage - 1) * LOGS_PER_PAGE, currentPage * LOGS_PER_PAGE);
+
   return (
+    <div className="space-y-5">
+    <FilterToolbar
+      filters={<MonthFilter value={month} onChange={(value) => { setMonth(value); setPage(1); }} />}
+      actions={
+        <ExportPrintButtons
+          onExport={exportLogs}
+          onPrint={() => printActivityLogs(logs, month)}
+          exporting={exporting}
+          disabled={loading || logs.length === 0}
+        />
+      }
+    />
     <div className="bg-card rounded-xl shadow-card overflow-hidden">
-      <div className="px-4 sm:px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 py-4 border-b border-border">
         <h2 className="font-heading text-sm font-bold">
           Activity Logs — {monthLabel(month)} <span className="bg-muted text-muted-foreground px-2 py-0.5 rounded-full text-xs ml-2">{logs.length}</span>
         </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <MonthFilter value={month} onChange={setMonth} />
-          <button
-            type="button"
-            onClick={exportLogs}
-            disabled={loading || exporting || logs.length === 0}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}
-          </button>
-        </div>
       </div>
       {loading ? (
         <div className="text-center py-8 text-muted-foreground text-xs">Loading…</div>
@@ -82,7 +91,7 @@ const ActivityLogs = () => {
         <>
           {/* Phone / tablet: stacked cards */}
           <div className="md:hidden divide-y divide-muted">
-            {logs.map((log) => (
+            {pageLogs.map((log) => (
               <div key={log.id} className="px-4 py-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-sm">{log.actor || 'System'}</span>
@@ -110,7 +119,7 @@ const ActivityLogs = () => {
                 </tr>
               </thead>
               <tbody>
-                {logs.map((log) => (
+                {pageLogs.map((log) => (
                   <tr key={log.id} className="border-b border-muted hover:bg-muted/30">
                     <td className="px-4 py-3 text-xs whitespace-nowrap">
                       {new Date(log.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
@@ -127,8 +136,17 @@ const ActivityLogs = () => {
               </tbody>
             </table>
           </div>
+          <CatalogPagination
+            page={currentPage}
+            pageCount={pageCount}
+            itemCount={logs.length}
+            pageSize={LOGS_PER_PAGE}
+            itemLabel="activities"
+            onPageChange={setPage}
+          />
         </>
       )}
+    </div>
     </div>
   );
 };

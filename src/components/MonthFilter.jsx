@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Printer, Search } from 'lucide-react';
 import {
   currentMonthManila, shiftMonth, MONTH_NAMES,
   isDateRange, splitDateRange, makeDateRange, todayRangeManila,
@@ -7,16 +7,92 @@ import {
 } from '@/lib/monthRange';
 import { todayManilaDate } from '@/lib/timezone';
 
+// One height (h-10) for every filter control and button, so rows line up and never overlap.
 const selectCls =
-  'px-3 py-2 rounded-lg border border-border bg-card text-sm font-semibold text-foreground cursor-pointer focus:outline-none focus:border-primary';
+  'h-10 shrink-0 pl-3 pr-8 rounded-lg border border-border bg-card text-sm font-semibold text-foreground cursor-pointer focus:outline-none focus:border-primary';
 const arrowCls =
-  'inline-flex items-center justify-center w-9 h-9 rounded-lg border border-border bg-card text-foreground cursor-pointer hover:bg-muted';
+  'inline-flex shrink-0 items-center justify-center w-10 h-10 rounded-lg border border-border bg-card text-foreground cursor-pointer hover:bg-muted';
 const dateCls =
-  'px-3 py-2 rounded-lg border border-border bg-card text-sm font-semibold text-foreground focus:outline-none focus:border-primary';
+  'h-10 shrink-0 px-3 rounded-lg border border-border bg-card text-sm font-semibold text-foreground focus:outline-none focus:border-primary';
 const tabCls = (active) =>
-  `px-3 py-2 text-sm font-semibold cursor-pointer border-none transition-colors ${
+  `h-10 px-3 text-sm font-semibold whitespace-nowrap cursor-pointer border-none transition-colors ${
     active ? 'bg-primary text-primary-foreground' : 'bg-card text-foreground hover:bg-muted'
   }`;
+// Controls of one date filter stay together on one line (they wrap only on phones).
+const groupCls = 'flex flex-wrap sm:flex-nowrap items-center gap-2';
+
+/* ------------------------------------------------------------------ shared toolbar
+ * Same look for every list / report in admin and staff:
+ *   [ date + other filters ................ ]  [ search ] [ status ] [Export Excel] [Print]
+ */
+export const toolbarInputCls =
+  'h-10 px-3 rounded-lg border border-border bg-card text-sm text-foreground focus:outline-none focus:border-primary';
+export const toolbarSelectCls =
+  'h-10 pl-3 pr-8 rounded-lg border border-border bg-card text-sm font-semibold text-foreground cursor-pointer focus:outline-none focus:border-primary';
+
+/** "All dates" toggle button (on = showing every date). */
+export const AllDatesButton = ({ active, onClick }) => (
+  <button
+    type="button"
+    aria-pressed={active}
+    onClick={onClick}
+    className={`h-10 shrink-0 px-3 rounded-lg border text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+      active ? 'bg-primary text-primary-foreground border-primary' : 'bg-card text-foreground border-border hover:bg-muted'
+    }`}
+  >
+    All dates
+  </button>
+);
+
+/** Search box with an icon. */
+export const ToolbarSearch = ({ value, onChange, placeholder = 'Search…', className = 'w-full sm:w-60' }) => (
+  <div className={`relative ${className}`}>
+    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+    <input
+      aria-label="Search"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className={`${toolbarInputCls} w-full pl-9`}
+    />
+  </div>
+);
+
+/** The two buttons used everywhere: Export Excel (solid) + Print (outline). */
+export const ExportPrintButtons = ({ onExport, onPrint, exporting = false, printing = false, disabled = false }) => (
+  <div className="flex items-center gap-2 shrink-0">
+    <button
+      type="button"
+      onClick={onExport}
+      disabled={disabled || exporting || printing}
+      className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg border border-primary bg-primary text-primary-foreground text-sm font-semibold whitespace-nowrap cursor-pointer hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+    >
+      <Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export Excel'}
+    </button>
+    <button
+      type="button"
+      onClick={onPrint}
+      disabled={disabled || exporting || printing}
+      className="inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg border border-primary/40 bg-card text-primary text-sm font-semibold whitespace-nowrap cursor-pointer hover:bg-primary/5 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+    >
+      <Printer className="w-4 h-4" /> {printing ? 'Preparing…' : 'Print'}
+    </button>
+  </div>
+);
+
+/**
+ * Filter bar card: filters on the left, actions on the right. When the screen is
+ * too narrow the actions move to their own line (right-aligned) instead of overlapping.
+ */
+export const FilterToolbar = ({ filters, actions, note, className = '' }) => (
+  <div className={`bg-card rounded-xl shadow-card px-4 py-3 space-y-2 ${className}`}>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      {filters && <div className="flex flex-wrap items-center gap-2 min-w-0">{filters}</div>}
+      {actions && <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">{actions}</div>}
+    </div>
+    {note && <p className="text-xs text-muted-foreground">{note}</p>}
+  </div>
+);
 
 /**
  * Date picker for reports and reservation lists. Two modes:
@@ -30,7 +106,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
   const thisMonth = currentMonthManila();
 
   const modeSwitch = (
-    <div className="inline-flex rounded-lg border border-border overflow-hidden" role="group" aria-label="Filter type">
+    <div className="inline-flex shrink-0 rounded-lg border border-border overflow-hidden" role="group" aria-label="Filter type">
       <button type="button" aria-pressed={!custom} className={tabCls(!custom)} onClick={() => !custom || onChange(thisMonth)}>
         Month
       </button>
@@ -45,7 +121,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
     const today = todayManilaDate();
     const isToday = from === today && to === today;
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={groupCls}>
         {modeSwitch}
         <input
           type="date"
@@ -54,7 +130,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
           onChange={(e) => e.target.value && onChange(makeDateRange(e.target.value, to < e.target.value ? e.target.value : to))}
           className={dateCls}
         />
-        <span className="text-sm text-muted-foreground">to</span>
+        <span className="shrink-0 text-sm text-muted-foreground">to</span>
         <input
           type="date"
           aria-label="To date"
@@ -67,7 +143,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
           <button
             type="button"
             onClick={() => onChange(todayRangeManila())}
-            className="px-3 py-2 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline"
+            className="h-10 shrink-0 whitespace-nowrap px-3 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline"
           >
             Today
           </button>
@@ -87,7 +163,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
   const set = (y, m) => onChange(`${y}-${String(m).padStart(2, '0')}`);
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={groupCls}>
       {modeSwitch}
 
       <button type="button" aria-label="Previous month" className={arrowCls} onClick={() => onChange(shiftMonth(value, -1))}>
@@ -114,7 +190,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
         <button
           type="button"
           onClick={() => onChange(thisMonth)}
-          className="px-3 py-2 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline"
+          className="h-10 shrink-0 whitespace-nowrap px-3 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline"
         >
           This month
         </button>
@@ -124,7 +200,7 @@ const MonthFilter = ({ value, onChange, showThisMonth = true }) => {
 };
 
 const linkCls =
-  'px-3 py-2 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline';
+  'h-10 shrink-0 whitespace-nowrap px-3 rounded-lg bg-transparent border-none text-sm font-semibold text-primary cursor-pointer hover:underline';
 
 const REPORT_DATE_MODES = [
   { value: 'month', label: 'Monthly' },
@@ -163,7 +239,7 @@ export const ReportDateFilter = ({ value, onChange, showThisMonth = true }) => {
   if (shown === 'week') {
     const { from } = splitDateRange(value);
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={groupCls}>
         {modeSelect}
         <button type="button" aria-label="Previous week" className={arrowCls} onClick={() => onChange(shiftWeek(value, -1))}>
           <ChevronLeft className="w-4 h-4" />
@@ -178,7 +254,7 @@ export const ReportDateFilter = ({ value, onChange, showThisMonth = true }) => {
         <button type="button" aria-label="Next week" className={arrowCls} onClick={() => onChange(shiftWeek(value, 1))}>
           <ChevronRight className="w-4 h-4" />
         </button>
-        <span className="text-sm font-semibold text-foreground">{monthLabel(value)}</span>
+        <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">{monthLabel(value)}</span>
         {showThisMonth && value !== thisWeekRangeManila() && (
           <button type="button" onClick={() => onChange(thisWeekRangeManila())} className={linkCls}>This week</button>
         )}
@@ -190,7 +266,7 @@ export const ReportDateFilter = ({ value, onChange, showThisMonth = true }) => {
     const { from, to } = splitDateRange(value);
     const isToday = from === today && to === today;
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={groupCls}>
         {modeSelect}
         <input
           type="date"
@@ -199,7 +275,7 @@ export const ReportDateFilter = ({ value, onChange, showThisMonth = true }) => {
           onChange={(e) => e.target.value && onChange(makeDateRange(e.target.value, to < e.target.value ? e.target.value : to))}
           className={dateCls}
         />
-        <span className="text-sm text-muted-foreground">to</span>
+        <span className="shrink-0 text-sm text-muted-foreground">to</span>
         <input
           type="date"
           aria-label="To date"
@@ -223,7 +299,7 @@ export const ReportDateFilter = ({ value, onChange, showThisMonth = true }) => {
   const set = (y, m) => onChange(`${y}-${String(m).padStart(2, '0')}`);
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={groupCls}>
       {modeSelect}
       <button type="button" aria-label="Previous month" className={arrowCls} onClick={() => onChange(shiftMonth(monthValue, -1))}>
         <ChevronLeft className="w-4 h-4" />
