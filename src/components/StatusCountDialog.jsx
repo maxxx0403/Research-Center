@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { equipmentStatusLabel } from '@/lib/equipmentAvailability';
+
+// Asks how many units of an equipment row get the new status.
+// onConfirm(count) is called with the chosen number of units.
+export default function StatusCountDialog({ item, newStatus, onConfirm, onClose, busy }) {
+  const total = Number(item.quantity) || 0;
+  const free = Number(item.available_quantity ?? total) || 0;
+  const max = Math.max(1, total);
+  const [count, setCount] = useState(1);
+  const valid = count >= 1 && count <= max;
+  const label = equipmentStatusLabel(newStatus);
+  const oldLabel = equipmentStatusLabel(item.status);
+  const shown = valid ? count : 0;
+
+  return (
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-card rounded-xl shadow-lg w-full max-w-sm p-6">
+        <h3 className="font-heading text-base font-bold mb-2">Change status to {label}</h3>
+        <p className="text-sm text-muted-foreground mb-4">
+          <strong className="text-foreground">{item.name}</strong> has {total} unit(s), {free} of them available.
+          How many units are {label.toLowerCase()}? The rest stay as they are, and the total quantity is adjusted.
+        </p>
+        <label className="block text-sm font-semibold mb-1">Units</label>
+        <div className="flex gap-2 mb-2">
+          <input
+            type="number"
+            min={1}
+            max={max}
+            value={count}
+            onChange={(ev) => setCount(Math.floor(Number(ev.target.value) || 0))}
+            className="w-28 h-10 px-3 rounded-lg border border-border bg-background text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => setCount(max)}
+            className="px-3 h-10 rounded-lg border border-border hover:bg-muted text-xs font-semibold cursor-pointer bg-transparent text-foreground"
+          >
+            All units ({max})
+          </button>
+        </div>
+        {!valid && <p className="text-xs text-destructive mb-3">Enter a number from 1 to {max}.</p>}
+        <div className="rounded-lg border border-border bg-muted/40 p-3 mb-2 text-sm space-y-1">
+          <div className="flex justify-between"><span>Papalitan ng {label}</span><strong>{shown} unit(s)</strong></div>
+          <div className="flex justify-between"><span>Mananatiling {oldLabel}</span><strong>{total - shown} unit(s)</strong></div>
+          <div className="flex justify-between"><span>Available pagkatapos</span><strong>{Math.max(0, free - shown)} unit(s)</strong></div>
+        </div>
+        <div className="flex gap-3 justify-end mt-4">
+          <button onClick={onClose} className="px-4 py-2 rounded-lg border border-border hover:bg-muted text-sm font-semibold cursor-pointer bg-transparent text-foreground">Cancel</button>
+          <button
+            onClick={() => valid && onConfirm(count)}
+            disabled={!valid || busy}
+            className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold border-none cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

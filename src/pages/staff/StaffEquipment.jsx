@@ -8,7 +8,8 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus } from '@/lib/equipmentAvailability';
+import StatusCountDialog from '@/components/StatusCountDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
 import { EQUIPMENT_CATEGORIES, categoryOf } from '@/lib/equipmentCategories';
@@ -21,7 +22,7 @@ const EQ_FIELDS = [
   { key: 'laboratory_id', label: 'Laboratory ID' },
   { key: 'quantity', label: 'Quantity' },
 ];
-const EMPTY_EQ = { name: '', category: '', brand: '', model: '', laboratory_id: '', quantity: '1', min_quantity: '' };
+const EMPTY_EQ = { name: '', category: '', brand: '', model: '', laboratory_id: '', quantity: '1', min_quantity: '', is_serialized: false, serials: '' };
 const EQUIPMENT_PER_PAGE = 20;
 const inputCls = "w-full px-3 py-2.5 border border-border rounded-lg text-sm bg-card text-foreground focus:outline-none focus:border-primary";
 
@@ -33,6 +34,8 @@ const StaffEquipment = () => {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [showModal, setShowModal] = useState(false);
+  const [statusChange, setStatusChange] = useState(null);
+  const [statusBusy, setStatusBusy] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [form, setForm] = useState(EMPTY_EQ);
   const [saving, setSaving] = useState(false);
@@ -99,7 +102,9 @@ const StaffEquipment = () => {
       model: eq.model || '',
       laboratory_id: eq.laboratory_id ? String(eq.laboratory_id) : '',
       quantity: String(eq.quantity),
-      min_quantity: eq.min_quantity == null ? '' : String(eq.min_quantity)
+      min_quantity: eq.min_quantity == null ? '' : String(eq.min_quantity),
+      is_serialized: !!eq.is_serialized,
+      serials: eq.serial_number || ''
     });
     setShowModal(true);
   };
@@ -109,7 +114,13 @@ const StaffEquipment = () => {
     if (!form.name.trim()) { toast.error('Equipment name is required.'); return; }
     if (!form.laboratory_id) { toast.error('Please select a laboratory on your floor.'); return; }
     setSaving(true);
-    const qty = Math.max(1, Number(form.quantity) || 1);
+    // Machines: one serial number per line, and each line is one unit (no quantity).
+    const serialLines = form.is_serialized ? form.serials.split('\n').map((x) => x.trim()).filter(Boolean) : [];
+    if (form.is_serialized && new Set(serialLines).size !== serialLines.length) { toast.error('May parehong serial number na nakalista nang dalawang beses.'); return; }
+    if (editTarget?.is_serialized && serialLines.length > 1) { toast.error('Isang serial number lang ang pwede sa isang unit. Magdagdag ng bagong unit para sa iba.'); return; }
+    // Units of a machine: the number entered, or one per serial line when more serials are listed. Blank serials are generated.
+    const unitCount = Math.max(Number(form.quantity) || 1, serialLines.length);
+    const qty = form.is_serialized ? (editTarget?.is_serialized ? 1 : unitCount) : Math.max(1, Number(form.quantity) || 1);
     const payload = {
       name: form.name.trim(),
       category: form.category.trim() || null,
@@ -118,7 +129,10 @@ const StaffEquipment = () => {
       laboratory_id: Number(form.laboratory_id),
       quantity: qty,
       // Warning level for low stock (empty = default: warn at 1 left)
-      min_quantity: form.min_quantity === '' ? null : Math.max(0, Number(form.min_quantity) || 0)
+      min_quantity: form.min_quantity === '' ? null : Math.max(0, Number(form.min_quantity) || 0),
+      is_serialized: !!form.is_serialized,
+      serial_number: serialLines[0] || null,
+      serials: serialLines
     };
 
     const floor = floorLabs.find((l) => l.id === payload.laboratory_id)?.floor || null;
@@ -176,12 +190,34 @@ const StaffEquipment = () => {
 
   // Live check while the form is open: same name, brand, model and laboratory
   // as an existing item means the quantity will be added to that item.
-  const duplicateMatch = showModal && form.name.trim()
+  const duplicateMatch = showModal && !form.is_serialized && form.name.trim()
     ? findDuplicateEquipment(equipment, { ...form, laboratory_id: form.laboratory_id || null }, editTarget?.id)
     : null;
   const enteredQty = Math.max(1, Number(form.quantity) || 1);
 
   // Friday - Sunday bookings ON/OFF
+  // Status change: when only some units change, ask how many first.
+  const applyStatusChange = async (item, newStatus, count) => {
+    setStatusBusy(true);
+    const { data, created, error } = await changeEquipmentStatus(item, newStatus, count);
+    setStatusBusy(false);
+    if (error) { toast.error(error.message || 'Failed to update status'); return false; }
+    logCatalogAction({ userId: user?.id, type: 'equipment', verb: 'Updated', item, laboratoryIds: [item.laboratory_id], detail: `Status: ${equipmentStatusLabel(item.status)} → ${equipmentStatusLabel(newStatus)}` });
+    setEquipment((prev) => {
+      const next = prev.map((eq) => (eq.id === item.id ? { ...eq, ...data } : eq));
+      return created ? [...next, created] : next;
+    });
+    toast.success(created ? `${created.quantity} unit(s) marked ${equipmentStatusLabel(newStatus)}` : `Status updated to ${equipmentStatusLabel(newStatus)}`);
+    return true;
+  };
+  const requestStatusChange = (item, newStatus) => {
+    if (canSplitStatus(item, newStatus)) {
+      setStatusChange({ item, newStatus });
+      return;
+    }
+    applyStatusChange(item, newStatus, null);
+  };
+
   const toggleNonOfficial = async (item, value) => {
     const error = await saveNonOfficialHours('equipment', [item.id], value);
     if (error) { toast.error('Failed to update: ' + error.message); return; }
@@ -238,7 +274,8 @@ const StaffEquipment = () => {
         <table className="w-full text-sm border-collapse">
           <thead>
             <tr className="bg-muted/50 border-b-2 border-border">
-              <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">Name</th>
+              <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">Serial No.</th>
+                <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">Name</th>
               <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">Laboratory</th>
               <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">Qty Available</th>
               <th className="px-4 py-3 text-left text-xs font-bold text-muted-foreground uppercase tracking-wider">In Use</th>
@@ -250,11 +287,12 @@ const StaffEquipment = () => {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={8} className="text-center py-10 text-muted-foreground text-xs">Loading...</td></tr>
+              <tr><td colSpan={9} className="text-center py-10 text-muted-foreground text-xs">Loading...</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={8} className="text-center py-10 text-muted-foreground text-xs">No equipment found for your assigned rooms.</td></tr>
+              <tr><td colSpan={9} className="text-center py-10 text-muted-foreground text-xs">No equipment found for your assigned rooms.</td></tr>
             ) : paginatedEquipment.map((e) =>
             <tr key={e.id} className="border-b border-muted hover:bg-muted/30">
+                <td className="px-4 py-3 text-xs font-mono text-muted-foreground">{e.serial_number || '—'}</td>
                 <td className="px-4 py-3">
                   <div className="font-semibold">{e.name}</div>
                   <div className="text-[11px] text-muted-foreground">{categoryOf(e)}</div>
@@ -285,13 +323,7 @@ const StaffEquipment = () => {
                         icon: RefreshCw,
                         value: e.status,
                         options: EQUIPMENT_STATUSES,
-                        onChange: async (newStatus) => {
-                          const { error } = await supabase.from('equipment').update({ status: newStatus }).eq('id', e.id);
-                          if (error) { toast.error('Failed to update status'); return; }
-                          setEquipment((prev) => prev.map((eq) => eq.id === e.id ? { ...eq, status: newStatus } : eq));
-                          logCatalogAction({ userId: user?.id, type: 'equipment', verb: 'Updated', item: e, laboratoryIds: [e.laboratory_id], detail: `Status: ${equipmentStatusLabel(e.status)} → ${equipmentStatusLabel(newStatus)}` });
-                          toast.success(`Status updated to ${equipmentStatusLabel(newStatus)}`);
-                        },
+                        onChange: (newStatus) => requestStatusChange(e, newStatus),
                       },
                     ]}
                   />
@@ -311,6 +343,18 @@ const StaffEquipment = () => {
         />
       </div>
 
+      {statusChange && (
+        <StatusCountDialog
+          item={statusChange.item}
+          newStatus={statusChange.newStatus}
+          busy={statusBusy}
+          onClose={() => setStatusChange(null)}
+          onConfirm={async (count) => {
+            const ok = await applyStatusChange(statusChange.item, statusChange.newStatus, count);
+            if (ok) setStatusChange(null);
+          }}
+        />
+      )}
       {showModal &&
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
           <div className="bg-card rounded-xl shadow-lg w-full max-w-lg max-h-[90vh] overflow-y-auto">
@@ -351,14 +395,32 @@ const StaffEquipment = () => {
                   <p className="text-[0.7rem] text-muted-foreground mt-1">Only your assigned rooms are shown.</p>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-foreground mb-1">Quantity</label>
-                  <input name="quantity" type="number" min="1" value={form.quantity} onChange={handleChange} className={inputCls} />
+                  <label className="block text-xs font-semibold text-foreground mb-1">{form.is_serialized ? 'Units & serial numbers' : 'Quantity'}</label>
+                  {form.is_serialized ? (
+                    <>
+                      {!editTarget?.is_serialized && (
+                        <input name="quantity" type="number" min="1" value={form.quantity} onChange={handleChange} placeholder="Number of units" className={inputCls + ' mb-2'} />
+                      )}
+                      <textarea name="serials" rows={4} value={form.serials} onChange={handleChange} placeholder={'Optional: isa bawat linya\nBlank = auto (hal. BIO 0113)'} className={inputCls} />
+                      <p className="text-[0.7rem] text-muted-foreground mt-1">Walang nilagay na serial? Awtomatiko itong bibigyan ng serial base sa lab (hal. BIO 0113).</p>
+                    </>
+                  ) : (
+                    <input name="quantity" type="number" min="1" value={form.quantity} onChange={handleChange} className={inputCls} />
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-foreground mb-1">Minimum Quantity <span className="font-normal text-muted-foreground">(low-stock warning)</span></label>
                   <input name="min_quantity" type="number" min="0" value={form.min_quantity} onChange={handleChange} placeholder="Default: 1" className={inputCls} />
                   <p className="text-[0.7rem] text-muted-foreground mt-1">Admins and staff are notified when the units available drop to this number.</p>
                 </div>
+              </div>
+              <div className="mt-3">
+                <label className="flex items-start gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                  <input type="checkbox" checked={!!form.is_serialized} onChange={(ev) => setForm((f) => ({ ...f, is_serialized: ev.target.checked }))} className="mt-0.5" />
+                  <span>
+                    Machine: isa-isang unit (may sariling ID, hal. aircon)
+                  </span>
+                </label>
               </div>
               {duplicateMatch && (
                 <div className="bg-primary/10 border border-primary/25 rounded-lg p-3 text-xs text-foreground">

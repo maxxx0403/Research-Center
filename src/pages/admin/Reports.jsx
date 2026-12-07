@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlaskConical, Package, Users, GraduationCap, Briefcase, Building2, Activity, AlertTriangle } from 'lucide-react';
+import { FlaskConical, Package, Users, GraduationCap, Briefcase, Building2, Activity, AlertTriangle, ShoppingCart } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { downloadExcelReport, excelFileName, printReport, reportInfo } from '@/lib/exportReservations';
 import { ACCOUNT_TYPES, accountTypeOf, isCvsuAccount } from '@/lib/stakeholder';
 import { isInMonth, shortDateManila } from '@/lib/monthRange';
 import LaboratoryReport, { FacilitiesReport } from '@/components/LaboratoryReport';
 import EquipmentReport, { EquipmentIssuesReport } from '@/components/EquipmentReport';
+import ProcurementPlanReport from '@/components/ProcurementPlanReport';
 import { ReportDateFilter, FilterToolbar, AllDatesButton, toolbarSelectCls, ExportPrintButtons, ToolbarSearch } from '@/components/MonthFilter';
 import { STAKEHOLDER_GROUPS, stakeholderGroupLabel } from '@/lib/stakeholder';
 
@@ -213,6 +214,7 @@ const Reports = () => {
           { key: 'equipment', label: 'Equipment', icon: Package },
           { key: 'monitoring', label: 'Monitoring', icon: Activity },
           { key: 'issues', label: 'Lost & Damaged', icon: AlertTriangle },
+          { key: 'procurement', label: 'Procurement Planning', icon: ShoppingCart },
           { key: 'users', label: 'User Accounts', icon: Users },
         ].map((t) => (
           <button
@@ -249,9 +251,11 @@ const Reports = () => {
         }
       />
 
-      {tab === 'monitoring' ? (
+      {tab === 'monitoring' || tab === 'procurement' ? (
       <p className="text-xs text-muted-foreground -mt-2">
-        Live status of every laboratory right now. The date filter does not apply here.
+        {tab === 'procurement'
+          ? 'Equipment that needs replacing, repair, or restocking, based on current status. The date filter does not apply here.'
+          : 'Live status of every laboratory right now. The date filter does not apply here.'}
       </p>
       ) : tab === 'issues' ? (
       <p className="text-xs text-muted-foreground -mt-2">
@@ -273,6 +277,7 @@ const Reports = () => {
         <FacilitiesReport />
       )}
       {tab === 'issues' && <EquipmentIssuesReport month={month} />}
+      {tab === 'procurement' && <ProcurementPlanReport />}
       {tab === 'users' && <UserAccountsReport month={month} stakeholder={stakeholder} />}
     </div>
   );

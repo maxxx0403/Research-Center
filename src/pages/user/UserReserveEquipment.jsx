@@ -31,7 +31,6 @@ const inputClass =
   'w-full px-4 py-3 border-2 border-border rounded-xl text-base bg-card text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10';
 
 // laboratory = the laboratory filter chosen for this row ('' = all laboratories). It is only a filter for the picker.
-const ALL_LABS = '__all';
 const NO_LAB = '__none';
 const emptyItem = (equipmentId = 0) => ({ equipmentId, quantity: 1, laboratory: '' });
 
@@ -89,6 +88,14 @@ const UserReserveEquipment = () => {
       .then(({ data }) => setEquipment(data || []));
   }, []);
 
+  // Coming from an equipment card: the laboratory of that equipment becomes the one lab for this request.
+  useEffect(() => {
+    if (!preId || !equipment.length) return;
+    const pre = equipment.find((e) => e.id === preId);
+    if (!pre) return;
+    setItems((prev) => prev.map((it) => (it.laboratory ? it : { ...it, laboratory: labValueOf(pre) })));
+  }, [equipment, preId]);
+
   const triggerError = (msg) => {
     setError(msg);
     setLoading(false);
@@ -107,21 +114,20 @@ const UserReserveEquipment = () => {
   };
 
   // ---- Multiple equipment items -----------------------------------------
-  const addItem = () => setItems([...items, emptyItem()]);
+  const addItem = () => setItems([...items, { ...emptyItem(), laboratory: items[0]?.laboratory || '' }]);
   const removeItem = (idx) => setItems(items.filter((_, i) => i !== idx));
   const updateItemEquipment = (idx, equipmentId) => {
     const updated = [...items];
     updated[idx] = { ...updated[idx], equipmentId };
     setItems(updated);
   };
-  const updateItemLaboratory = (idx, value) => {
-    const laboratory = value === ALL_LABS ? '' : value;
-    const updated = [...items];
-    const picked = equipment.find((e) => e.id === updated[idx].equipmentId);
-    // Changing the laboratory clears an equipment that does not belong to the new one.
-    const keep = !laboratory || !picked || labValueOf(picked) === laboratory;
-    updated[idx] = { ...updated[idx], laboratory, equipmentId: keep ? updated[idx].equipmentId : 0 };
-    setItems(updated);
+  // One laboratory per request: the choice applies to every row, and equipment from another lab is cleared.
+  const changeLaboratory = (laboratory) => {
+    setItems((prev) => prev.map((it) => {
+      const picked = equipment.find((e) => e.id === it.equipmentId);
+      const keep = !picked || labValueOf(picked) === laboratory;
+      return { ...it, laboratory, equipmentId: keep ? it.equipmentId : 0 };
+    }));
   };
   const updateItemQuantity = (idx, quantity) => {
     const updated = [...items];
@@ -136,7 +142,7 @@ const UserReserveEquipment = () => {
   const equipmentOptionsFor = (idx) =>
     equipment
       .filter((eq) => eq.id === items[idx].equipmentId || !equipmentIdsInUse.includes(eq.id))
-      .filter((eq) => !items[idx].laboratory || labValueOf(eq) === items[idx].laboratory)
+      .filter((eq) => eq.id === items[idx].equipmentId || (!!items[idx].laboratory && labValueOf(eq) === items[idx].laboratory))
       // Category / "Available only" filters (the equipment already picked always stays in its list)
       .filter((eq) => eq.id === items[idx].equipmentId || categoryFilter === ALL_CATEGORIES || categoryOf(eq) === categoryFilter)
       .filter((eq) => eq.id === items[idx].equipmentId || !availableOnly || isOpenForBooking(eq))
@@ -150,12 +156,9 @@ const UserReserveEquipment = () => {
       entry.count += 1;
       labs.set(value, entry);
     });
-    return [
-      { value: ALL_LABS, label: `All laboratories (${equipment.length})` },
-      ...[...labs.values()]
-        .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
-        .map(({ value, label, count }) => ({ value, label: `${label} (${count})` })),
-    ];
+    return [...labs.values()]
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+      .map(({ value, label, count }) => ({ value, label: `${label} (${count})` }));
   })();
 
   // Fri-Sun dates are only bookable when every selected equipment allows non-official hours.
@@ -894,9 +897,9 @@ const UserReserveEquipment = () => {
                     <div className="flex flex-wrap sm:flex-nowrap gap-2 items-start">
                       <div className="basis-full sm:basis-64 sm:flex-none min-w-0">
                         <FormSelect
-                          value={item.laboratory || ALL_LABS}
-                          onChange={(v) => updateItemLaboratory(idx, v)}
-                          placeholder="All laboratories"
+                          value={item.laboratory || ''}
+                          onChange={(v) => changeLaboratory(v)}
+                          placeholder="Select laboratory…"
                           className={inputClass}
                           options={laboratoryOptions}
                         />
@@ -911,10 +914,8 @@ const UserReserveEquipment = () => {
                         options={equipmentOptionsFor(idx).map((option) => ({
                           value: option.id,
                           // the laboratory is already the group heading / filter, so only the equipment name is shown
-                          label: `${option.name}${option.brand ? ` (${option.brand})` : ''}${isOutOfService(option) ? ` — ${equipmentStatusLabel(option.status)}` : !option.allow_non_official_hours ? ' — Mon–Thu only' : ''}`,
+                          label: `${option.name}${option.equipment_number ? ` [${option.equipment_number}]` : ''}${option.brand ? ` (${option.brand})` : ''}${isOutOfService(option) ? ` — ${equipmentStatusLabel(option.status)}` : !option.allow_non_official_hours ? ' — Mon–Thu only' : ''}`,
                           disabled: isOutOfService(option),
-                          // headings by laboratory while browsing "All laboratories"; searching also matches the lab and equipment type
-                          group: item.laboratory ? undefined : labLabelOf(option),
                           keywords: `${labLabelOf(option)} ${categoryOf(option)}`,
                         }))}
                       />

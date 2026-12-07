@@ -206,7 +206,54 @@ const findExistingInDatabase = async (payload, excludeId) => {
     : query.eq('laboratory_id', payload.laboratory_id);
   const { data, error } = await query;
   if (error) return { error };
-  return { match: findDuplicateEquipment(data || [], payload, excludeId) };
+  const bulk = (data || []).filter((row) => !row.is_serialized);
+  return { match: findDuplicateEquipment(bulk, payload, excludeId) };
+};
+
+// Inserts several rows at once (category fallback as in the other writes).
+const insertRows = async (rows) => {
+  let { data, error } = await supabase.from('equipment').insert(rows).select(EQUIPMENT_SELECT);
+  if (error && /category/i.test(error.message || '')) {
+    ({ data, error } = await supabase.from('equipment').insert(rows.map(withoutCategory)).select(EQUIPMENT_SELECT));
+  }
+  return { data: data || [], error };
+};
+
+const directUpdate = async (id, payload) => {
+  let { data, error } = await supabase.from('equipment').update(payload).eq('id', id).select(EQUIPMENT_SELECT).single();
+  if (error && /category/i.test(error.message || '')) {
+    ({ data, error } = await supabase.from('equipment').update(withoutCategory(payload)).eq('id', id).select(EQUIPMENT_SELECT).single());
+  }
+  return { data, error, merged: false };
+};
+
+// A bulk row becomes separate units: this row is unit 1, and the other units are new rows.
+const convertToUnits = async (target, payload, serials = []) => {
+  const n = Math.max(1, Number(payload.quantity) || 1);
+  const isAvailable = target.status === 'available';
+  const avail = Number(target.available_quantity ?? target.quantity) || 0;
+  const first = await directUpdate(target.id, { ...payload, quantity: 1, is_serialized: true, serial_number: serials[0] || payload.serial_number || null, available_quantity: isAvailable && avail >= 1 ? 1 : 0 });
+  if (first.error) return { error: first.error };
+
+  const base = { ...target, ...payload };
+  delete base.id;
+  delete base.created_at;
+  delete base.updated_at;
+  delete base.laboratories;
+  delete base.equipment_number;
+  delete base.serial_number;
+  const copies = Array.from({ length: n - 1 }, (_, i) => ({
+    ...base,
+    quantity: 1,
+    is_serialized: true,
+    serial_number: serials[i + 1] || null,
+    status: target.status,
+    available_quantity: isAvailable && i + 1 < avail ? 1 : 0,
+  }));
+  if (!copies.length) return { data: first.data, extraRows: [], merged: false, converted: true };
+  const { data: extra, error } = await insertRows(copies);
+  if (error) return { error };
+  return { data: first.data, extraRows: extra, merged: false, converted: true };
 };
 
 const addToQuantity = async (existing, qty) => {
@@ -226,8 +273,18 @@ const addToQuantity = async (existing, qty) => {
  * a second row.
  * Returns { data, error, merged, addedQuantity }.
  */
-export const addEquipmentOrMerge = async (payload) => {
+export const addEquipmentOrMerge = async (rawPayload) => {
+  // `serials` lists the serial numbers entered for machine units; it is not a table column.
+  const { serials = [], ...payload } = rawPayload;
   const qty = Math.max(1, Number(payload.quantity) || 1);
+
+  if (payload.is_serialized) {
+    // Each unit gets its own row and equipment number; nothing is merged.
+    const units = Array.from({ length: qty }, (_, i) => ({ ...payload, quantity: 1, status: 'available', available_quantity: 1, serial_number: serials[i] || null }));
+    const { data, error } = await insertRows(units);
+    if (error) return { error };
+    return { data: data[0], extraRows: data.slice(1), merged: false, addedQuantity: qty };
+  }
 
   const tryMerge = async () => {
     const { match, error } = await findExistingInDatabase(payload);
@@ -261,7 +318,14 @@ export const addEquipmentOrMerge = async (payload) => {
  * row is removed.
  * Returns { data, error, merged, mergedInto }.
  */
-export const updateEquipmentOrMerge = async (target, payload) => {
+export const updateEquipmentOrMerge = async (target, rawPayload) => {
+  const { serials = [], ...payload } = rawPayload;
+  if (payload.serial_number == null) delete payload.serial_number;
+  if (payload.is_serialized && !target.is_serialized) return convertToUnits(target, payload, serials);
+  if (target.is_serialized) {
+    return directUpdate(target.id, { ...payload, quantity: 1, is_serialized: true, serial_number: payload.serial_number ?? target.serial_number ?? null });
+  }
+
   const { match, error: findError } = await findExistingInDatabase(payload, target.id);
   if (findError) return { error: findError };
 
@@ -290,4 +354,69 @@ export const updateEquipmentOrMerge = async (target, payload) => {
     ({ data, error } = await supabase.from('equipment').update(withoutCategory(payload)).eq('id', target.id).select(EQUIPMENT_SELECT).single());
   }
   return { data, error, merged: false };
+};
+
+// Statuses that can cover only some of the units of one equipment row.
+export const PARTIAL_STATUSES = ['under_repair', 'damaged', 'maintenance'];
+
+/**
+ * Changes the status of an equipment row.
+ * - Whole row (no count, or the count covers every unit): the row's status changes.
+ * - Some units only (count < quantity, row currently Available): those units are
+ *   moved to a new row with the new status, and the original row's quantity and
+ *   available count go down by the same number.
+ * Returns { data, created, error }. `data` is the updated original row;
+ * `created` is the new row when units were split off.
+ */
+// True when some (not all) units of a bulk row can take a partial status.
+// Only rows that still have units free (available or in use) are split.
+export const canSplitStatus = (target, newStatus) =>
+  !target.is_serialized &&
+  (Number(target.quantity) || 0) > 1 &&
+  ['available', 'in_use'].includes(target.status) &&
+  PARTIAL_STATUSES.includes(newStatus) &&
+  newStatus !== target.status;
+
+export const changeEquipmentStatus = async (target, newStatus, count) => {
+  const total = Number(target.quantity) || 0;
+  const n = Math.floor(Number(count) || 0);
+  const split = canSplitStatus(target, newStatus) && n > 0 && n < total;
+
+  if (!split) {
+    const { data, error } = await supabase
+      .from('equipment')
+      .update({ status: newStatus })
+      .eq('id', target.id)
+      .select(EQUIPMENT_SELECT)
+      .single();
+    return { data, error };
+  }
+
+  // Units can be marked even when some are borrowed; the available count never goes below zero.
+  const free = Number(target.available_quantity ?? total) || 0;
+
+  // The new row: same item, same laboratory, only the split units, with the new status.
+  const row = { ...target };
+  delete row.id;
+  delete row.created_at;
+  delete row.updated_at;
+  delete row.laboratories;
+  // The new row gets its own equipment number from the database trigger.
+  delete row.equipment_number;
+  delete row.serial_number;
+  const newRow = { ...row, quantity: n, available_quantity: 0, status: newStatus };
+  let { data: created, error: insertError } = await supabase.from('equipment').insert(newRow).select(EQUIPMENT_SELECT).single();
+  if (insertError && /category/i.test(insertError.message || '')) {
+    ({ data: created, error: insertError } = await supabase.from('equipment').insert(withoutCategory(newRow)).select(EQUIPMENT_SELECT).single());
+  }
+  if (insertError) return { error: insertError };
+
+  const { data, error } = await supabase
+    .from('equipment')
+    .update({ quantity: total - n, available_quantity: Math.max(0, free - n) })
+    .eq('id', target.id)
+    .select(EQUIPMENT_SELECT)
+    .single();
+  if (error) return { error };
+  return { data, created, error: null };
 };

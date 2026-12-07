@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { ChevronLeft, ChevronRight, UserX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, UserX, Hourglass } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import StatusBadge from '@/components/StatusBadge';
 import {
   fetchPendingReservationCounts,
+  fetchPendingReservationDetails,
   MAX_PENDING_RESERVATIONS_PER_DATE,
 } from '@/lib/pendingReservationLimit';
 
@@ -29,6 +30,18 @@ const toDateKey = (year, month, day) => {
   return `${year}-${mm}-${dd}`;
 };
 
+const timeLabel = (iso) =>
+  new Date(iso).toLocaleTimeString('en-US', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' });
+
+// "Lab name (CODE)" for a pending item; equipment shows its own name plus the lab it belongs to.
+const labText = (it) => (it.labName ? `${it.labName}${it.labCode ? ` (${it.labCode})` : ''}` : '');
+const itemTitle = (it) =>
+  it.kind === 'equipment'
+    ? `Equipment: ${it.itemName || 'Equipment'}${it.quantity > 1 ? ` ×${it.quantity}` : ''}${labText(it) ? ` — ${labText(it)}` : ''}`
+    : labText(it) || 'Laboratory';
+// Short tag used inside the small calendar cell.
+const itemShort = (it) => it.labCode || (it.kind === 'equipment' ? it.itemName || 'Equipment' : 'Lab');
+
 // hideNames: when true (student/faculty views) booker names and study titles are
 // never shown or even fetched; bookings just appear as "Booked".
 export const ReservationCalendarView = ({ labId = null, hideNames = false }) => {
@@ -38,9 +51,9 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
   const [loading, setLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState(null);
   const [closedDays, setClosedDays] = useState(DEFAULT_CLOSED_DAYS);
-  const [offLabs, setOffLabs] = useState([]); // labs that do NOT accept Fri-Sun bookings
   const [pendingCounts, setPendingCounts] = useState({});
   const [pendingCountError, setPendingCountError] = useState(false);
+  const [pendingDetails, setPendingDetails] = useState({});
 
   useEffect(() => {
     fetchReservations();
@@ -56,6 +69,7 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
 
   const fetchPendingCounts = async () => {
     setPendingCounts({});
+    setPendingDetails({});
     setPendingCountError(false);
     const dates = Array.from(
       { length: getDaysInMonth(currentDate) },
@@ -69,6 +83,15 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
     } catch (error) {
       console.error('Error fetching pending reservation counts:', error);
       setPendingCountError(true);
+    }
+
+    // Which lab / equipment each pending booking is for. Optional: if the database
+    // function is not installed yet, the calendar still works with counts only.
+    try {
+      setPendingDetails(await fetchPendingReservationDetails(dates));
+    } catch (error) {
+      console.warn('Pending booking details unavailable:', error);
+      setPendingDetails({});
     }
   };
 
@@ -104,17 +127,14 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
   // Fri-Sun are open only if at least one (shown) laboratory allows non-official hours.
   const fetchOpenDays = async () => {
     try {
-      let q = supabase.from('laboratories').select('id, lab_name, lab_code, status, allow_non_official_hours');
+      let q = supabase.from('laboratories').select('id, allow_non_official_hours');
       if (labId) q = q.eq('id', labId);
       const { data, error } = await q;
       if (error) throw error;
-      const rows = data || [];
-      setClosedDays(rows.some((l) => l.allow_non_official_hours) ? [] : DEFAULT_CLOSED_DAYS);
-      setOffLabs(rows.filter((l) => !l.allow_non_official_hours && l.status !== 'maintenance'));
+      setClosedDays((data || []).some((l) => l.allow_non_official_hours) ? [] : DEFAULT_CLOSED_DAYS);
     } catch (error) {
       console.error('Error fetching non-official hours setting:', error);
       setClosedDays(LEGACY_CLOSED_DAYS);
-      setOffLabs([]);
     }
   };
 
@@ -166,6 +186,11 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
     return pendingCounts[key] || 0;
   };
 
+  const getPendingBookingsForDate = (day) => {
+    const key = toDateKey(currentDate.getFullYear(), currentDate.getMonth(), day);
+    return pendingDetails[key] || [];
+  };
+
   const getDaysInMonth = (date) =>
     new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
 
@@ -214,11 +239,6 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
           <p className="text-xs text-muted-foreground mt-0.5">
             Bookings available <span className="font-semibold text-foreground">{openDaysLabel(closedDays)}</span> only · 7:00 AM – 6:00 PM
           </p>
-          {closedDays.length === 0 && offLabs.length > 0 && (
-            <p role="note" className="text-xs text-destructive mt-1 font-semibold">
-              Not accepting Friday–Sunday (non-official hours) bookings: {offLabs.map((l) => l.lab_name).join(', ')}. Book these Monday–Thursday only.
-            </p>
-          )}
         </div>
         <div className="flex gap-2">
           <button onClick={previousMonth} className="p-2 rounded-lg bg-white/40 backdrop-blur-xl border border-white/70 text-primary hover:bg-white/60 transition-colors">
@@ -251,7 +271,7 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
         </div>
         <div className="flex items-center gap-1.5 text-xs text-amber-700">
           <div className="h-3 w-3 rounded bg-amber-100 border border-amber-300" />
-          Pending bookings (max {MAX_PENDING_RESERVATIONS_PER_DATE}/date)
+          Pending bookings (max {MAX_PENDING_RESERVATIONS_PER_DATE}/date) — click a date to see which lab
         </div>
       </div>
       {pendingCountError && (
@@ -276,6 +296,8 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
           const closed = day ? isClosedDay(day) : false;
           const dayReservations = day ? getReservationsForDate(day) : [];
           const pendingCount = day ? getPendingCountForDate(day) : 0;
+          const pendingBookings = day ? getPendingBookingsForDate(day) : [];
+          const pendingTags = [...new Set(pendingBookings.flatMap((b) => b.items.map(itemShort)))];
           const unavailableStaff = day ? getUnavailableStaffForDate(day) : [];
           const isToday = day && new Date().toDateString() === new Date(currentDate.getFullYear(), currentDate.getMonth(), day).toDateString();
           const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
@@ -321,9 +343,21 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
                               ? 'bg-destructive/10 text-destructive'
                               : 'bg-amber-100 text-amber-800'
                           }`}
-                          title={`${pendingCount}/${MAX_PENDING_RESERVATIONS_PER_DATE} pending bookings across all labs and equipment`}
+                          title={pendingBookings.length > 0
+                            ? `${pendingCount}/${MAX_PENDING_RESERVATIONS_PER_DATE} pending: ${pendingBookings.map((b) => b.items.map(itemTitle).join(' + ')).join(' | ')}`
+                            : `${pendingCount}/${MAX_PENDING_RESERVATIONS_PER_DATE} pending bookings across all labs and equipment`}
                         >
                           {pendingCount}/{MAX_PENDING_RESERVATIONS_PER_DATE} pending
+                        </div>
+                      )}
+                      {pendingTags.length > 0 && (
+                        <div className="hidden sm:flex flex-wrap gap-0.5">
+                          {pendingTags.slice(0, 3).map((tag) => (
+                            <span key={tag} className="text-[10px] leading-tight px-1 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 truncate max-w-full" title={`Pending: ${tag}`}>
+                              {tag}
+                            </span>
+                          ))}
+                          {pendingTags.length > 3 && <span className="text-[10px] text-amber-700 px-0.5">+{pendingTags.length - 3}</span>}
                         </div>
                       )}
                       {unavailableStaff.length > 0 && (
@@ -359,6 +393,33 @@ export const ReservationCalendarView = ({ labId = null, hideNames = false }) => 
               {getPendingCountForDate(selectedDate)}/{MAX_PENDING_RESERVATIONS_PER_DATE} pending bookings across all labs and equipment.
               {getPendingCountForDate(selectedDate) >= MAX_PENDING_RESERVATIONS_PER_DATE && ' No more bookings can be submitted for this date.'}
             </p>
+          )}
+
+          {getPendingBookingsForDate(selectedDate).length > 0 && (
+            <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
+              <p className="text-xs font-bold text-amber-800 uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                <Hourglass className="w-3.5 h-3.5" /> Pending bookings on this date (waiting for approval)
+              </p>
+              <ul className="space-y-1.5">
+                {getPendingBookingsForDate(selectedDate).map((b, i) => (
+                  <li key={b.key} className="rounded-md bg-white/70 border border-amber-200 px-3 py-2 text-sm text-amber-900">
+                    <span className="text-xs font-bold text-amber-700 mr-2">Booking {i + 1}</span>
+                    {b.items.map((it, j) => (
+                      <div key={j} className="flex flex-wrap items-center gap-x-2">
+                        <span className="font-semibold">{itemTitle(it)}</span>
+                        <span className="text-amber-700">{timeLabel(it.start)} – {timeLabel(it.end)}</span>
+                        {labId && it.labId === labId && (
+                          <span className="text-[10px] font-bold uppercase tracking-wide bg-amber-200 text-amber-900 px-1.5 py-0.5 rounded">This room</span>
+                        )}
+                      </div>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-amber-700">
+                Pending bookings are not confirmed yet. The {MAX_PENDING_RESERVATIONS_PER_DATE}-pending limit counts all labs and equipment together.
+              </p>
+            </div>
           )}
 
           {getUnavailableStaffForDate(selectedDate).length > 0 && (
