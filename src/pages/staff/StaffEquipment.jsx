@@ -8,8 +8,8 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
-import StatusCountDialog, { StatusCountCell } from '@/components/StatusCountDialog';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, saveEquipmentStatusDistribution, statusOptionsFor } from '@/lib/equipmentAvailability';
+import EquipmentStatusDistributionDialog from '@/components/EquipmentStatusDistributionDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
 import { EQUIPMENT_CATEGORIES, categoryOf } from '@/lib/equipmentCategories';
@@ -195,24 +195,58 @@ const StaffEquipment = () => {
     : null;
   const enteredQty = Math.max(1, Number(form.quantity) || 1);
 
+  const statusGroupFor = (item) => item.is_serialized
+    ? equipment.filter((eq) => eq.id === item.id)
+    : equipment.filter((eq) =>
+      !eq.is_serialized &&
+      eq.name === item.name &&
+      (eq.brand || null) === (item.brand || null) &&
+      (eq.model || null) === (item.model || null) &&
+      (eq.laboratory_id || null) === (item.laboratory_id || null)
+    );
+
+  const statusCountsFor = (group) => {
+    const total = group.reduce((sum, eq) => sum + (Number(eq.quantity) || 0), 0);
+    const counts = {
+      in_use: group.reduce((sum, eq) => sum
+        + (eq.status === 'in_use' ? Number(eq.quantity) || 0 : 0)
+        + (eq.status === 'available' ? Number(eq.in_use_quantity) || 0 : 0), 0),
+      under_repair: group.reduce((sum, eq) => sum + (eq.status === 'under_repair' ? Number(eq.quantity) || 0 : 0), 0),
+      damaged: group.reduce((sum, eq) => sum + (eq.status === 'damaged' ? Number(eq.quantity) || 0 : 0), 0),
+      maintenance: group.reduce((sum, eq) => sum + (eq.status === 'maintenance' ? Number(eq.quantity) || 0 : 0), 0),
+    };
+    const assigned = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    return { total, counts: { ...counts, available: Math.max(0, total - assigned) } };
+  };
+
   // Friday - Sunday bookings ON/OFF
-  // Status change: when only some units change, ask how many first.
-  const applyStatusChange = async (item, newStatus, count) => {
+  const applyStatusDistribution = async (item, total, counts) => {
     setStatusBusy(true);
-    const { data, created, error } = await changeEquipmentStatus(item, newStatus, count);
+    let error;
+    try {
+      ({ error } = await saveEquipmentStatusDistribution(item, counts, total));
+    } catch (err) {
+      error = err;
+    }
     setStatusBusy(false);
-    if (error) { toast.error(error.message || 'Failed to update status'); return false; }
-    logCatalogAction({ userId: user?.id, type: 'equipment', verb: 'Updated', item, laboratoryIds: [item.laboratory_id], detail: `Status: ${equipmentStatusLabel(item.status)} → ${equipmentStatusLabel(newStatus)}` });
-    setEquipment((prev) => {
-      const next = prev.map((eq) => (eq.id === item.id ? { ...eq, ...data } : eq));
-      return created ? [...next, created] : next;
-    });
-    toast.success(created ? `${created.quantity} unit(s) marked ${equipmentStatusLabel(newStatus)}` : `Status updated to ${equipmentStatusLabel(newStatus)}`);
+    if (error) {
+      toast.error(error.message || 'Failed to update status');
+      await loadData();
+      return false;
+    }
+    const finalCounts = { ...counts, available: total - Object.values(counts).reduce((sum, count) => sum + count, 0) };
+    const detail = Object.entries(finalCounts)
+      .map(([status, count]) => `${equipmentStatusLabel(status)}: ${count}`)
+      .join(', ');
+    logCatalogAction({ userId: user?.id, type: 'equipment', verb: 'Updated', item, laboratoryIds: [item.laboratory_id], detail: `Status quantities: ${detail}` });
+    await loadData();
+    toast.success(`${item.name} status quantities updated.`);
     return true;
   };
-  const requestStatusChange = (item, newStatus) => {
-    if (newStatus === item.status && !(Number(item.in_use_quantity) > 0 && newStatus === 'available')) return;
-    setStatusChange({ item, newStatus });
+  const requestStatusChange = (item) => {
+    const group = statusGroupFor(item);
+    const initial = statusCountsFor(group);
+    setStatusChange({ item, ...initial });
   };
 
   const toggleNonOfficial = async (item, value) => {
@@ -300,10 +334,10 @@ const StaffEquipment = () => {
                   <div className="font-semibold whitespace-nowrap">{availableNowOf(e, stock) ?? e.quantity} / {e.quantity}</div>
                   {stockLevelOf(e, stock) !== 'ok' && <div className="mt-1"><EquipmentStockBadge item={e} stock={stock} /></div>}
                 </td>
-                <td className="px-4 py-3"><StatusCountCell item={e} column="in_use" count={inUseNowOf(e, stock)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                <td className="px-4 py-3"><StatusCountCell item={e} column="under_repair" count={underRepairCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                <td className="px-4 py-3"><StatusCountCell item={e} column="damaged" count={damagedCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                <td className="px-4 py-3"><StatusCountCell item={e} column="maintenance" count={maintenanceCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
+                <td className="px-4 py-3">{inUseNowOf(e, stock) > 0 ? <span className="font-semibold text-warning">{inUseNowOf(e, stock)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                <td className="px-4 py-3">{underRepairCountOf(e) > 0 ? <span className="font-semibold text-warning">{underRepairCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                <td className="px-4 py-3">{damagedCountOf(e) > 0 ? <span className="font-semibold text-destructive">{damagedCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                <td className="px-4 py-3">{maintenanceCountOf(e) > 0 ? <span className="font-semibold text-foreground">{maintenanceCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
                 <td className="px-4 py-3">
                   <RowActions
                     items={[
@@ -320,7 +354,7 @@ const StaffEquipment = () => {
                         icon: RefreshCw,
                         value: e.status,
                         options: statusOptionsFor(e),
-                        onChange: (newStatus) => requestStatusChange(e, newStatus === RETURN_FROM_USE ? 'available' : newStatus),
+                        onChange: () => requestStatusChange(e),
                       },
                     ]}
                   />
@@ -341,13 +375,15 @@ const StaffEquipment = () => {
       </div>
 
       {statusChange && (
-        <StatusCountDialog
+        <EquipmentStatusDistributionDialog
+          key={statusChange.item.id}
           item={statusChange.item}
-          newStatus={statusChange.newStatus}
+          total={statusChange.total}
+          initialCounts={statusChange.counts}
           busy={statusBusy}
           onClose={() => setStatusChange(null)}
-          onConfirm={async (count) => {
-            const ok = await applyStatusChange(statusChange.item, statusChange.newStatus, count);
+          onConfirm={async (counts) => {
+            const ok = await applyStatusDistribution(statusChange.item, statusChange.total, counts);
             if (ok) setStatusChange(null);
           }}
         />

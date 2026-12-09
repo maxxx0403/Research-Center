@@ -431,7 +431,7 @@ export const changeEquipmentStatus = async (target, newStatus, count) => {
   if (!split) {
     const { data, error } = await supabase
       .from('equipment')
-      .update({ status: newStatus })
+      .update({ status: newStatus, available_quantity: newStatus === 'available' ? total : 0 })
       .eq('id', target.id)
       .select(EQUIPMENT_SELECT)
       .single();
@@ -452,4 +452,112 @@ export const changeEquipmentStatus = async (target, newStatus, count) => {
     .from('equipment').select(EQUIPMENT_SELECT).eq('id', newRowId.id).single();
   if (createdError) return { error: createdError };
   return { data, created, error: null };
+};
+
+export const saveEquipmentStatusDistribution = async (target, counts, expectedTotal) => {
+  const quantityOf = (item) => Math.max(0, Number(item.quantity) || 0);
+  const requested = Object.fromEntries(
+    ['in_use', 'under_repair', 'damaged', 'maintenance'].map((status) => [
+      status,
+      Math.max(0, Math.floor(Number(counts[status]) || 0)),
+    ])
+  );
+  const assigned = Object.values(requested).reduce((sum, count) => sum + count, 0);
+
+  if (target.is_serialized) {
+    const total = quantityOf(target);
+    if (expectedTotal != null && expectedTotal !== total) {
+      return { error: { message: 'Equipment quantity changed. Refresh the list and try again.' } };
+    }
+    if (assigned > total) return { error: { message: `Status quantities cannot exceed the total quantity of ${total}.` } };
+    const nextStatus = Object.entries(requested).find(([, count]) => count > 0)?.[0] || 'available';
+    const { data, error } = await supabase
+      .from('equipment')
+      .update({ status: nextStatus, available_quantity: nextStatus === 'available' ? total : 0 })
+      .eq('id', target.id)
+      .select(EQUIPMENT_SELECT)
+      .single();
+    return { data: data ? [data] : [], error };
+  }
+
+  let query = supabase.from('equipment').select(EQUIPMENT_SELECT)
+    .eq('name', target.name);
+  query = target.brand == null ? query.is('brand', null) : query.eq('brand', target.brand);
+  query = target.model == null ? query.is('model', null) : query.eq('model', target.model);
+  query = target.laboratory_id == null ? query.is('laboratory_id', null) : query.eq('laboratory_id', target.laboratory_id);
+  const { data: fetched, error: fetchError } = await query;
+  if (fetchError) return { error: fetchError };
+
+  let rows = (fetched || []).filter((row) => !row.is_serialized);
+  if (!rows.length) return { error: { message: 'Equipment record not found. Refresh the list and try again.' } };
+  const groupTotal = rows.reduce((sum, row) => sum + quantityOf(row), 0);
+  if (expectedTotal != null && expectedTotal !== groupTotal) {
+    return { error: { message: 'Equipment quantity changed. Refresh the list and try again.' } };
+  }
+  if (assigned > groupTotal) {
+    return { error: { message: `Status quantities cannot exceed the total quantity of ${groupTotal}.` } };
+  }
+
+  for (const row of rows) {
+    if (row.status === 'available') continue;
+    const quantity = quantityOf(row);
+    const { data, error } = await supabase
+      .from('equipment')
+      .update({ status: 'available', available_quantity: quantity })
+      .eq('id', row.id)
+      .select(EQUIPMENT_SELECT)
+      .single();
+    if (error) return { error };
+    rows = rows.map((current) => current.id === row.id ? data : current);
+  }
+
+  for (const row of [...rows]) {
+    const inUse = Math.max(0, Number(row.in_use_quantity) || 0);
+    if (!inUse) continue;
+    const { error } = await supabase.rpc('adjust_units_in_use', {
+      p_id: row.id,
+      p_delta: -inUse,
+    });
+    if (error) return { error };
+    rows = rows.map((current) => current.id === row.id
+      ? { ...current, in_use_quantity: 0, available_quantity: quantityOf(current) }
+      : current);
+  }
+
+  for (const status of PARTIAL_STATUSES) {
+    let remaining = requested[status];
+    const sources = rows.filter((row) => row.status === 'available');
+    for (const source of sources) {
+      if (remaining <= 0) break;
+      const sourceQuantity = quantityOf(source);
+      if (!sourceQuantity) continue;
+      const count = Math.min(remaining, sourceQuantity);
+      const { data, created, error } = await changeEquipmentStatus(source, status, count);
+      if (error) return { error };
+      rows = rows.map((row) => row.id === source.id ? { ...row, ...data } : row);
+      if (created) rows = [...rows, created];
+      remaining -= count;
+    }
+    if (remaining > 0) {
+      return { error: { message: `Could not assign all requested units to ${equipmentStatusLabel(status)}.` } };
+    }
+  }
+
+  let inUseRemaining = requested.in_use;
+  const availableRows = rows.filter((row) => row.status === 'available');
+  for (const source of availableRows) {
+    if (inUseRemaining <= 0) break;
+    const sourceQuantity = quantityOf(source);
+    if (!sourceQuantity) continue;
+    const count = Math.min(inUseRemaining, sourceQuantity);
+    const { data, error } = await changeEquipmentStatus(source, 'in_use', count);
+    if (error) return { error };
+    rows = rows.map((row) => row.id === source.id ? { ...row, ...data } : row);
+    inUseRemaining -= count;
+  }
+  if (inUseRemaining > 0) {
+    return { error: { message: 'Could not assign all requested units to Borrowed / In Use.' } };
+  }
+
+  return { data: rows, error: null };
 };

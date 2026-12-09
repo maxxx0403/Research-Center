@@ -10,7 +10,7 @@ import { logCatalogAction } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
 import { addEquipmentOrMerge, updateEquipmentOrMerge, downloadEquipmentListExcel, printEquipmentList, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus, needsCount, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
-import StatusCountDialog, { StatusCountCell } from '@/components/StatusCountDialog';
+import StatusCountDialog from '@/components/StatusCountDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
 import { EQUIPMENT_CATEGORIES, categoryOf } from '@/lib/equipmentCategories';
@@ -356,10 +356,10 @@ const AdminEquipment = () => {
                       <div className="font-semibold whitespace-nowrap">{availableNowOf(e, stock) ?? e.quantity} / {e.quantity}</div>
                       {stockLevelOf(e, stock) !== 'ok' && <div className="mt-1"><EquipmentStockBadge item={e} stock={stock} /></div>}
                     </td>
-                    <td className="px-4 py-3"><StatusCountCell item={e} column="in_use" count={inUseNowOf(e, stock)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                    <td className="px-4 py-3"><StatusCountCell item={e} column="under_repair" count={underRepairCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                    <td className="px-4 py-3"><StatusCountCell item={e} column="damaged" count={damagedCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
-                    <td className="px-4 py-3"><StatusCountCell item={e} column="maintenance" count={maintenanceCountOf(e)} onChange={(s) => requestStatusChange(e, s)} /></td>
+                    <td className="px-4 py-3">{inUseNowOf(e, stock) > 0 ? <span className="font-semibold text-warning">{inUseNowOf(e, stock)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                    <td className="px-4 py-3">{underRepairCountOf(e) > 0 ? <span className="font-semibold text-warning">{underRepairCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                    <td className="px-4 py-3">{damagedCountOf(e) > 0 ? <span className="font-semibold text-destructive">{damagedCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
+                    <td className="px-4 py-3">{maintenanceCountOf(e) > 0 ? <span className="font-semibold text-foreground">{maintenanceCountOf(e)}</span> : <span className="text-muted-foreground">0</span>}</td>
                     <td className="px-4 py-3">
                       <RowActions
                         items={[
