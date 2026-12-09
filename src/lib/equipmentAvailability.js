@@ -87,7 +87,11 @@ export const availableNowOf = (item, stock) => {
 };
 
 // Units being used right now.
-export const inUseNowOf = (item, stock) => stock?.[item.id]?.inUse ?? 0;
+// A row whose status is In Use counts its own units (units split off as In Use);
+// other rows count the units borrowed right now through reservations.
+export const inUseNowOf = (item, stock) => (
+  item?.status === 'in_use' ? Number(item.quantity) || 0 : (stock?.[item.id]?.inUse ?? 0)
+);
 
 // Units marked Under Repair / Lost or Damaged / For Maintenance (the status covers the whole item).
 const unitsIf = (item, status) => (item?.status === status ? Number(item.quantity) || 0 : 0);
@@ -368,13 +372,16 @@ export const PARTIAL_STATUSES = ['under_repair', 'damaged', 'maintenance'];
  * Returns { data, created, error }. `data` is the updated original row;
  * `created` is the new row when units were split off.
  */
-// True when some (not all) units of a bulk row can take a partial status.
-// Only rows that still have units free (available or in use) are split.
+// Statuses that take only some units of a row: borrowed, under repair, lost/damaged, maintenance.
+const SPLIT_STATUSES = ['in_use', ...PARTIAL_STATUSES];
+
+// True when some (not all) units of a bulk row can take a split status.
+// Only rows whose units are available or borrowed are split.
 export const canSplitStatus = (target, newStatus) =>
   !target.is_serialized &&
   (Number(target.quantity) || 0) > 1 &&
   ['available', 'in_use'].includes(target.status) &&
-  PARTIAL_STATUSES.includes(newStatus) &&
+  SPLIT_STATUSES.includes(newStatus) &&
   newStatus !== target.status;
 
 export const changeEquipmentStatus = async (target, newStatus, count) => {
