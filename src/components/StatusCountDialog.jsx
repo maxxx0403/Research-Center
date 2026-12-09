@@ -72,3 +72,37 @@ export default function StatusCountDialog({ item, newStatus, onConfirm, onClose,
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Clickable count in the equipment table (In Use, Under Repair, Lost/Damaged, For Maintenance).
+// Clicking it opens the count dialog for that status. Only Available rows can be changed this way.
+const TONE = { warning: 'text-warning', destructive: 'text-destructive', foreground: 'text-foreground' };
+const TONE_OF = { in_use: 'warning', under_repair: 'warning', damaged: 'destructive', maintenance: 'foreground' };
+const LABEL_OF = { in_use: 'In Use', under_repair: 'Under Repair', damaged: 'Lost / Damaged', maintenance: 'For Maintenance' };
+
+// Status the cell changes to when clicked (null = not clickable).
+// In Use with units already In Use gives them back to Available.
+export const countCellTarget = (item, column) => {
+  if (item?.is_serialized || item?.status !== 'available') return null;
+  if (column === 'in_use') return (Number(item.in_use_quantity) || 0) > 0 ? 'available' : 'in_use';
+  return column;
+};
+
+export function StatusCountCell({ item, column, count, onChange }) {
+  const target = countCellTarget(item, column);
+  const cls = count > 0 ? `font-semibold ${TONE[TONE_OF[column]]}` : 'text-muted-foreground';
+  if (!target) return <span className={cls}>{count}</span>;
+  const title = target === 'available'
+    ? 'Click to give back In Use units to Available'
+    : `Click to set ${LABEL_OF[column]} units`;
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={() => onChange(target)}
+      className={`${cls} cursor-pointer bg-transparent border-none p-0 underline decoration-dotted underline-offset-4 hover:opacity-80`}
+    >
+      {count}
+    </button>
+  );
+}
