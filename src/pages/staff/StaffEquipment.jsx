@@ -8,7 +8,7 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus, needsCount, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
 import StatusCountDialog, { StatusCountCell } from '@/components/StatusCountDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
@@ -211,11 +211,8 @@ const StaffEquipment = () => {
     return true;
   };
   const requestStatusChange = (item, newStatus) => {
-    if (needsCount(item, newStatus)) {
-      setStatusChange({ item, newStatus });
-      return;
-    }
-    applyStatusChange(item, newStatus, null);
+    if (newStatus === item.status && !(Number(item.in_use_quantity) > 0 && newStatus === 'available')) return;
+    setStatusChange({ item, newStatus });
   };
 
   const toggleNonOfficial = async (item, value) => {
