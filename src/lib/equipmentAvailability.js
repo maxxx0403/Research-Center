@@ -399,31 +399,18 @@ export const changeEquipmentStatus = async (target, newStatus, count) => {
     return { data, error };
   }
 
-  // Units can be marked even when some are borrowed; the available count never goes below zero.
-  const free = Number(target.available_quantity ?? total) || 0;
+  // One database call does both steps (reduce the original row, insert the split row),
+  // so a failure leaves nothing half-saved.
+  const { data: newRowId, error: splitError } = await supabase
+    .rpc('split_equipment_status', { p_id: target.id, p_count: n, p_status: newStatus });
+  if (splitError) return { error: splitError };
 
-  // The new row: same item, same laboratory, only the split units, with the new status.
-  const row = { ...target };
-  delete row.id;
-  delete row.created_at;
-  delete row.updated_at;
-  delete row.laboratories;
-  // The new row gets its own equipment number from the database trigger.
-  delete row.equipment_number;
-  delete row.serial_number;
-  const newRow = { ...row, quantity: n, available_quantity: 0, status: newStatus };
-  let { data: created, error: insertError } = await supabase.from('equipment').insert(newRow).select(EQUIPMENT_SELECT).single();
-  if (insertError && /category/i.test(insertError.message || '')) {
-    ({ data: created, error: insertError } = await supabase.from('equipment').insert(withoutCategory(newRow)).select(EQUIPMENT_SELECT).single());
-  }
-  if (insertError) return { error: insertError };
-
+  // Read both rows back with their laboratory, for the table.
   const { data, error } = await supabase
-    .from('equipment')
-    .update({ quantity: total - n, available_quantity: Math.max(0, free - n) })
-    .eq('id', target.id)
-    .select(EQUIPMENT_SELECT)
-    .single();
+    .from('equipment').select(EQUIPMENT_SELECT).eq('id', target.id).single();
   if (error) return { error };
+  const { data: created, error: createdError } = await supabase
+    .from('equipment').select(EQUIPMENT_SELECT).eq('id', newRowId.id).single();
+  if (createdError) return { error: createdError };
   return { data, created, error: null };
 };
