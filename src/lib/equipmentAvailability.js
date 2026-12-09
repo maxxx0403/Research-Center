@@ -89,9 +89,11 @@ export const availableNowOf = (item, stock) => {
 // Units being used right now.
 // A row whose status is In Use counts its own units (units split off as In Use);
 // other rows count the units borrowed right now through reservations.
-export const inUseNowOf = (item, stock) => (
-  item?.status === 'in_use' ? Number(item.quantity) || 0 : (stock?.[item.id]?.inUse ?? 0)
-);
+export const inUseNowOf = (item, stock) => {
+  if (item?.status === 'in_use') return Number(item.quantity) || 0;
+  // Units marked In Use on this row (in_use_quantity) + units borrowed through reservations.
+  return (Number(item?.in_use_quantity) || 0) + (stock?.[item?.id]?.inUse ?? 0);
+};
 
 // Units marked Under Repair / Lost or Damaged / For Maintenance (the status covers the whole item).
 const unitsIf = (item, status) => (item?.status === status ? Number(item.quantity) || 0 : 0);
@@ -387,6 +389,22 @@ export const canSplitStatus = (target, newStatus) =>
 export const changeEquipmentStatus = async (target, newStatus, count) => {
   const total = Number(target.quantity) || 0;
   const n = Math.floor(Number(count) || 0);
+  const marked = Number(target.in_use_quantity) || 0;
+
+  // In Use stays on the same row: quantity is unchanged, in_use_quantity and
+  // available change by the number of units. Returning units is the reverse.
+  if (!target.is_serialized && target.status === 'available') {
+    if (newStatus === 'in_use' || (newStatus === 'available' && marked > 0)) {
+      const delta = newStatus === 'in_use'
+        ? (n > 0 ? n : 1)
+        : -(n > 0 ? Math.min(n, marked) : marked);
+      const { data, error } = await supabase
+        .rpc('adjust_units_in_use', { p_id: target.id, p_delta: delta });
+      if (error) return { error };
+      return { data, created: null, error: null };
+    }
+  }
+
   const split = canSplitStatus(target, newStatus) && n > 0 && n < total;
 
   if (!split) {

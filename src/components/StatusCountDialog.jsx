@@ -5,9 +5,13 @@ import { equipmentStatusLabel } from '@/lib/equipmentAvailability';
 // onConfirm(count) is called with the chosen number of units.
 export default function StatusCountDialog({ item, newStatus, onConfirm, onClose, busy }) {
   const total = Number(item.quantity) || 0;
+  const marked = Number(item.in_use_quantity) || 0;
   const free = Number(item.available_quantity ?? total) || 0;
-  const max = Math.max(1, total);
-  const [count, setCount] = useState(1);
+  const inUse = newStatus === 'in_use';
+  // Units already In Use stay on the row, so the count is limited to the rest.
+  const max = Math.max(1, total - marked);
+  // Starts with all units, so Save changes the same row and keeps its quantity.
+  const [count, setCount] = useState(max);
   const valid = count >= 1 && count <= max;
   const label = equipmentStatusLabel(newStatus);
   const oldLabel = equipmentStatusLabel(item.status);
@@ -19,7 +23,9 @@ export default function StatusCountDialog({ item, newStatus, onConfirm, onClose,
         <h3 className="font-heading text-base font-bold mb-2">Change status to {label}</h3>
         <p className="text-sm text-muted-foreground mb-4">
           <strong className="text-foreground">{item.name}</strong> has {total} unit(s), {free} of them available.
-          How many units are {label.toLowerCase()}? The rest stay as they are, and the total quantity is adjusted.
+          {inUse
+            ? <>How many units are {label.toLowerCase()}? The total quantity stays {total}, and the available count goes down.</>
+            : <>How many units are {label.toLowerCase()}? The rest stay as they are, and the total quantity is adjusted.</>}
         </p>
         <label className="block text-sm font-semibold mb-1">Units</label>
         <div className="flex gap-2 mb-2">
@@ -42,7 +48,9 @@ export default function StatusCountDialog({ item, newStatus, onConfirm, onClose,
         {!valid && <p className="text-xs text-destructive mb-3">Enter a number from 1 to {max}.</p>}
         <div className="rounded-lg border border-border bg-muted/40 p-3 mb-2 text-sm space-y-1">
           <div className="flex justify-between"><span>Papalitan ng {label}</span><strong>{shown} unit(s)</strong></div>
-          <div className="flex justify-between"><span>Mananatiling {oldLabel}</span><strong>{total - shown} unit(s)</strong></div>
+          {inUse
+            ? <div className="flex justify-between"><span>Total quantity</span><strong>{total} unit(s), walang bagong row</strong></div>
+            : <div className="flex justify-between"><span>Mananatiling {oldLabel}</span><strong>{total - shown} unit(s)</strong></div>}
           <div className="flex justify-between"><span>Available pagkatapos</span><strong>{Math.max(0, free - shown)} unit(s)</strong></div>
         </div>
         <div className="flex gap-3 justify-end mt-4">
