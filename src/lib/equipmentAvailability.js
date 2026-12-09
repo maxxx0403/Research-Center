@@ -386,6 +386,27 @@ export const canSplitStatus = (target, newStatus) =>
   SPLIT_STATUSES.includes(newStatus) &&
   newStatus !== target.status;
 
+// Menu value for "give back the In Use units" (the row's status is still Available).
+export const RETURN_FROM_USE = 'return_in_use';
+
+// Status menu for one row: adds the "return In Use units" choice when some units are In Use.
+export const statusOptionsFor = (item) => {
+  const marked = Number(item?.in_use_quantity) || 0;
+  if (item?.is_serialized || item?.status !== 'available' || marked <= 0) return EQUIPMENT_STATUSES;
+  return [
+    ...EQUIPMENT_STATUSES,
+    { value: RETURN_FROM_USE, label: `Available (ibalik ${marked} In Use)` },
+  ];
+};
+
+// True when changing the status asks how many units (In Use, or giving back In Use units).
+export const needsCount = (target, newStatus) => {
+  if (canSplitStatus(target, newStatus)) return true;
+  if (target.is_serialized || target.status !== 'available') return false;
+  if (newStatus === 'in_use') return true;
+  return newStatus === 'available' && (Number(target.in_use_quantity) || 0) > 0;
+};
+
 export const changeEquipmentStatus = async (target, newStatus, count) => {
   const total = Number(target.quantity) || 0;
   const n = Math.floor(Number(count) || 0);

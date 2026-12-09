@@ -8,7 +8,7 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus, needsCount, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
 import StatusCountDialog from '@/components/StatusCountDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
@@ -211,7 +211,7 @@ const StaffEquipment = () => {
     return true;
   };
   const requestStatusChange = (item, newStatus) => {
-    if (canSplitStatus(item, newStatus)) {
+    if (needsCount(item, newStatus)) {
       setStatusChange({ item, newStatus });
       return;
     }
@@ -322,8 +322,8 @@ const StaffEquipment = () => {
                         label: 'Change status',
                         icon: RefreshCw,
                         value: e.status,
-                        options: EQUIPMENT_STATUSES,
-                        onChange: (newStatus) => requestStatusChange(e, newStatus),
+                        options: statusOptionsFor(e),
+                        onChange: (newStatus) => requestStatusChange(e, newStatus === RETURN_FROM_USE ? 'available' : newStatus),
                       },
                     ]}
                   />
