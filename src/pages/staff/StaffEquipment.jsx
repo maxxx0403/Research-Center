@@ -8,7 +8,7 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, saveEquipmentStatusDistribution, statusOptionsFor } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, saveEquipmentStatusDistribution } from '@/lib/equipmentAvailability';
 import EquipmentStatusDistributionDialog from '@/components/EquipmentStatusDistributionDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
@@ -352,9 +352,7 @@ const StaffEquipment = () => {
                       {
                         label: 'Change status',
                         icon: RefreshCw,
-                        value: e.status,
-                        options: statusOptionsFor(e),
-                        onChange: () => requestStatusChange(e),
+                        onClick: () => requestStatusChange(e),
                       },
                     ]}
                   />
