@@ -8,7 +8,7 @@ import BookingDateTimeInput from '@/components/BookingDateTimeInput';
 import FormSelect, { SectionListInput } from '@/components/FormSelect';
 import { getStakeholderConfig, isCvsuEmail, accountUnitCollege } from '@/lib/stakeholder';
 import { CVSU_COLLEGES } from '@/lib/cvsuColleges';
-import { isOutOfService, equipmentStatusLabel } from '@/lib/equipmentAvailability';
+import { isOutOfService, equipmentUnavailableLabel } from '@/lib/equipmentAvailability';
 import {
   getLabSlotStatus,
   suggestLabSchedules,
@@ -280,7 +280,7 @@ const UserReserve = () => {
     for (const eq of selectedEquipments) {
       const eqData = equipment.find((e) => e.id === eq.equipmentId);
       if (isOutOfService(eqData)) {
-        triggerError(`"${eqData.name}" is currently ${equipmentStatusLabel(eqData.status).toLowerCase()} and cannot be reserved.`);
+        triggerError(`"${eqData.name}" is currently ${equipmentUnavailableLabel(eqData).toLowerCase()} and cannot be reserved.`);
         return;
       }
     }
@@ -1159,7 +1159,7 @@ const UserReserve = () => {
                   .filter((eq) => !selectedEquipments.find((se) => se.equipmentId === eq.id))
                   .map((eq) => ({
                     value: eq.id,
-                    label: `${eq.name} — ${labDisplay(eq.laboratories) || 'Any lab'}${isOutOfService(eq) ? ` (${equipmentStatusLabel(eq.status)})` : ''}`,
+                    label: `${eq.name} — ${labDisplay(eq.laboratories) || 'Any lab'}${isOutOfService(eq) ? ` (${equipmentUnavailableLabel(eq)})` : ''}`,
                     disabled: isOutOfService(eq),
                   }))}
               />

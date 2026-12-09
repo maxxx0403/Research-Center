@@ -9,7 +9,7 @@ import { useEquipmentInventoryStatus } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert } from '@/components/StatusBadge';
 import { UsageHistoryDialog, historySheetRows } from '@/components/LaboratoryReport';
 import { downloadExcelReport, excelFileName, generatedOnText, printReport, reportInfo } from '@/lib/exportReservations';
-import { availableNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, OUT_OF_SERVICE_STATUSES } from '@/lib/equipmentAvailability';
+import { availableNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, isOutOfService } from '@/lib/equipmentAvailability';
 import { ExportPrintButtons, ToolbarSearch } from '@/components/MonthFilter';
 
 
@@ -34,7 +34,7 @@ const EquipmentReport = ({ roomIds = [], month = currentMonthManila(), stakehold
 
   const roomKey = roomIds.join(',');
   const { items: inventoryItems, summary: inventory, stock, loaded: inventoryLoaded } = useEquipmentInventoryStatus(roomIds);
-  const inServiceItems = inventoryItems.filter((e) => !OUT_OF_SERVICE_STATUSES.includes(e.status));
+  const inServiceItems = inventoryItems.filter((e) => !isOutOfService(e));
 
   useEffect(() => {
     let cancelled = false;
@@ -426,7 +426,7 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
   }, [roomKey, month]);
 
   const byId = useMemo(() => new Map(equipment.map((e) => [e.id, e])), [equipment]);
-  const lost = equipment.filter((e) => e.status === 'damaged');
+  const lost = equipment.filter((e) => damagedCountOf(e) > 0);
   const frequent = useMemo(() => {
     const map = new Map();
     alerts.forEach((a) => {
@@ -442,7 +442,7 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
   }, [alerts, byId]);
 
   const cards = [
-    { label: 'Lost or Damaged (items)', value: lost.length, sub: `${lost.reduce((s, e) => s + (Number(e.quantity) || 0), 0)} units`, cls: 'text-destructive' },
+    { label: 'Lost or Damaged (items)', value: lost.length, sub: `${lost.reduce((s, e) => s + damagedCountOf(e), 0)} units`, cls: 'text-destructive' },
     { label: 'Returned damaged', value: returns.filter((r) => r.return_condition === 'damaged').length, cls: 'text-destructive' },
     { label: 'Returned incomplete', value: returns.filter((r) => r.return_condition === 'incomplete').length, cls: 'text-warning' },
     { label: 'Times out of stock', value: alerts.filter((a) => a.level === 'out').length, sub: `${alerts.filter((a) => a.level === 'low').length} low-stock alerts`, cls: 'text-warning' },
@@ -461,7 +461,7 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
           { header: 'Equipment', key: 'name' }, { header: 'Brand / Model', key: 'bm' },
           { header: 'Laboratory', key: 'lab' }, { header: 'Units', key: 'qty' },
         ],
-        rows: lost.map((e) => ({ name: e.name, bm: [e.brand, e.model].filter(Boolean).join(' · '), lab: labOf(e), qty: e.quantity })),
+        rows: lost.map((e) => ({ name: e.name, bm: [e.brand, e.model].filter(Boolean).join(' · '), lab: labOf(e), qty: damagedCountOf(e) })),
         emptyText: 'No equipment is marked Lost or Damaged.',
       },
       {
@@ -548,7 +548,7 @@ export const EquipmentIssuesReport = ({ roomIds = [], month = '' }) => {
                     <tr key={e.id} className="border-b border-muted">
                       <td className="px-4 py-2.5"><div className="font-semibold">{e.name}</div><div className="text-xs text-muted-foreground">{[e.brand, e.model].filter(Boolean).join(' · ')}</div></td>
                       <td className="px-4 py-2.5 text-xs">{labOf(e) || '—'}</td>
-                      <td className="px-4 py-2.5 font-semibold text-destructive">{e.quantity}</td>
+                      <td className="px-4 py-2.5 font-semibold text-destructive">{damagedCountOf(e)}</td>
                     </tr>))}
                   </tbody></table></div>
               )}

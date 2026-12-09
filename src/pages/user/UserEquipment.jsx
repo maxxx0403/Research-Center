@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { FlaskConical, Package, Search, ChevronRight, Lock, Clock, X, CalendarPlus, Info } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
-import { availableNowOf, isOutOfService, equipmentStatusLabel } from '@/lib/equipmentAvailability';
+import { availableNowOf, isOutOfService, equipmentUnavailableLabel } from '@/lib/equipmentAvailability';
 import { APP_TIMEZONE, manilaInputToISO, todayManilaDate } from '@/lib/timezone';
 import { categoryOf, summarizeCategories } from '@/lib/equipmentCategories';
 import FormSelect from '@/components/FormSelect';
@@ -96,7 +96,7 @@ const UserEquipment = () => {
   };
 
   const equipmentState = (item) => {
-    if (isOutOfService(item)) return { kind: 'blocked', label: equipmentStatusLabel(item.status) };
+    if (isOutOfService(item)) return { kind: 'blocked', label: equipmentUnavailableLabel(item) };
     const total = Number(item.quantity) || 0;
     const free = availableNowOf(item, stock);
     if (free == null) return { kind: 'free', label: `${total} unit${total === 1 ? '' : 's'}`, free: null, total };

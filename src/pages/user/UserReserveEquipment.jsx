@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import BookingDateTimeInput from '@/components/BookingDateTimeInput';
 import FormSelect, { SectionListInput } from '@/components/FormSelect';
 import { getStakeholderConfig, isCvsuEmail, accountUnitCollege } from '@/lib/stakeholder';
-import { fetchEquipmentAvailability, isOutOfService, equipmentStatusLabel } from '@/lib/equipmentAvailability';
+import { fetchEquipmentAvailability, isOutOfService, equipmentUnavailableLabel } from '@/lib/equipmentAvailability';
 import { CVSU_COLLEGES } from '@/lib/cvsuColleges';
 import { validateReservationFields, sanitizeText, parseClassList, sectionMemberEntries } from '@/lib/validation';
 import { toManilaInputValue, earliestBookableInput, earliestBookableLabel, manilaInputToISO, validateBookingDateTime, spansNonOfficialDay, MIN_ADVANCE_DAYS } from '@/lib/timezone';
@@ -301,7 +301,7 @@ const UserReserveEquipment = () => {
     for (const it of items) {
       const eq = equipment.find((e) => e.id === it.equipmentId);
       if (isOutOfService(eq)) {
-        triggerError(`"${eq.name}" is currently ${equipmentStatusLabel(eq.status).toLowerCase()} and cannot be reserved.`);
+        triggerError(`"${eq.name}" is currently ${equipmentUnavailableLabel(eq).toLowerCase()} and cannot be reserved.`);
         return;
       }
     }
@@ -914,7 +914,7 @@ const UserReserveEquipment = () => {
                         options={equipmentOptionsFor(idx).map((option) => ({
                           value: option.id,
                           // the laboratory is already the group heading / filter, so only the equipment name is shown
-                          label: `${option.name}${option.equipment_number ? ` [${option.equipment_number}]` : ''}${option.brand ? ` (${option.brand})` : ''}${isOutOfService(option) ? ` — ${equipmentStatusLabel(option.status)}` : !option.allow_non_official_hours ? ' — Mon–Thu only' : ''}`,
+                          label: `${option.name}${option.equipment_number ? ` [${option.equipment_number}]` : ''}${option.brand ? ` (${option.brand})` : ''}${isOutOfService(option) ? ` — ${equipmentUnavailableLabel(option)}` : !option.allow_non_official_hours ? ' — Mon–Thu only' : ''}`,
                           disabled: isOutOfService(option),
                           keywords: `${labLabelOf(option)} ${categoryOf(option)}`,
                         }))}
@@ -953,11 +953,11 @@ const UserReserveEquipment = () => {
                             {eq.name}
                             <span className="ml-2 text-[10px] font-bold uppercase tracking-wide bg-primary/10 text-primary px-2 py-0.5 rounded-full align-middle">{categoryOf(eq)}</span>
                             {isOutOfService(eq) && (
-                              <span className="ml-2 text-xs font-bold bg-destructive/15 text-destructive px-2 py-0.5 rounded-full">{equipmentStatusLabel(eq.status)}</span>
+                              <span className="ml-2 text-xs font-bold bg-destructive/15 text-destructive px-2 py-0.5 rounded-full">{equipmentUnavailableLabel(eq)}</span>
                             )}
                           </p>
                           {isOutOfService(eq) ? (
-                            <p className="text-destructive/80 text-xs">This equipment is currently {equipmentStatusLabel(eq.status).toLowerCase()} and cannot be reserved.</p>
+                            <p className="text-destructive/80 text-xs">This equipment is currently {equipmentUnavailableLabel(eq).toLowerCase()} and cannot be reserved.</p>
                           ) : (
                             <>
                               {eq.brand && (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fetchEquipmentAvailability } from '@/lib/equipmentAvailability';
+import { availableStatusCountOf, damagedCountOf, fetchEquipmentAvailability, inUseStatusCountOf, isOutOfService, maintenanceCountOf, underRepairCountOf } from '@/lib/equipmentAvailability';
 import { supabase } from '@/integrations/supabase/client';
 import { manilaInputToISO } from '@/lib/timezone';
 
@@ -149,8 +149,6 @@ export const useCurrentEquipmentStock = (equipmentIds) => {
   return { stock, loaded };
 };
 
-const OUT_OF_SERVICE = ['under_repair', 'damaged', 'maintenance'];
-
 const EMPTY = { total: 0, available: 0, inUse: 0, reserved: 0, underRepair: 0, damaged: 0, maintenance: 0 };
 
 /**
@@ -239,13 +237,14 @@ export const useEquipmentInventoryStatus = (roomIds = []) => {
       rows.forEach((row) => {
         const item = { ...row, quantity: Number(row.quantity) || 0 };
         next.total += item.quantity;
-        if (item.status === 'under_repair') { next.underRepair += item.quantity; return; }
-        if (item.status === 'damaged') { next.damaged += item.quantity; return; }
-        if (item.status === 'maintenance') { next.maintenance += item.quantity; return; }
+        next.inUse += inUseStatusCountOf(item);
+        next.underRepair += underRepairCountOf(item);
+        next.damaged += damagedCountOf(item);
+        next.maintenance += maintenanceCountOf(item);
         const free = nextStock[item.id]?.available;
-        next.available += free == null ? item.quantity : Math.max(0, Math.min(free, item.quantity));
+        next.available += free == null ? availableStatusCountOf(item) : Math.max(0, Math.min(free, item.quantity));
       });
-      const outOfService = new Set(rows.filter((e) => OUT_OF_SERVICE.includes(e.status)).map((e) => e.id));
+      const outOfService = new Set(rows.filter((item) => isOutOfService(item)).map((item) => item.id));
       bookings.forEach((b) => {
         const id = Number(b.equipment_id);
         if (outOfService.has(id)) return;

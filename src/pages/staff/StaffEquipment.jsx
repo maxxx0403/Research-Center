@@ -8,7 +8,7 @@ import { NonOfficialBulk, saveNonOfficialHours } from '@/components/NonOfficialT
 import { logCatalogAction, summarizeChanges } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, downloadEquipmentListExcel, printEquipmentList, saveEquipmentStatusDistribution } from '@/lib/equipmentAvailability';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, equipmentStatusCountsOf, downloadEquipmentListExcel, printEquipmentList, saveEquipmentStatusDistribution } from '@/lib/equipmentAvailability';
 import EquipmentStatusDistributionDialog from '@/components/EquipmentStatusDistributionDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
@@ -135,6 +135,21 @@ const StaffEquipment = () => {
       serials: serialLines
     };
 
+    if (editTarget) {
+      const { counts } = equipmentStatusCountsOf([editTarget]);
+      const assigned = counts.in_use + counts.under_repair + counts.damaged + counts.maintenance;
+      if (qty < assigned) {
+        setSaving(false);
+        toast.error(`Quantity cannot be less than the ${assigned} units already assigned to other statuses.`);
+        return;
+      }
+      if (!editTarget.is_serialized && form.is_serialized && assigned > 0) {
+        setSaving(false);
+        toast.error('Return all units to Available before converting this equipment to serialized units.');
+        return;
+      }
+    }
+
     const floor = floorLabs.find((l) => l.id === payload.laboratory_id)?.floor || null;
 
     if (editTarget) {
@@ -195,30 +210,6 @@ const StaffEquipment = () => {
     : null;
   const enteredQty = Math.max(1, Number(form.quantity) || 1);
 
-  const statusGroupFor = (item) => item.is_serialized
-    ? equipment.filter((eq) => eq.id === item.id)
-    : equipment.filter((eq) =>
-      !eq.is_serialized &&
-      eq.name === item.name &&
-      (eq.brand || null) === (item.brand || null) &&
-      (eq.model || null) === (item.model || null) &&
-      (eq.laboratory_id || null) === (item.laboratory_id || null)
-    );
-
-  const statusCountsFor = (group) => {
-    const total = group.reduce((sum, eq) => sum + (Number(eq.quantity) || 0), 0);
-    const counts = {
-      in_use: group.reduce((sum, eq) => sum
-        + (eq.status === 'in_use' ? Number(eq.quantity) || 0 : 0)
-        + (eq.status === 'available' ? Number(eq.in_use_quantity) || 0 : 0), 0),
-      under_repair: group.reduce((sum, eq) => sum + (eq.status === 'under_repair' ? Number(eq.quantity) || 0 : 0), 0),
-      damaged: group.reduce((sum, eq) => sum + (eq.status === 'damaged' ? Number(eq.quantity) || 0 : 0), 0),
-      maintenance: group.reduce((sum, eq) => sum + (eq.status === 'maintenance' ? Number(eq.quantity) || 0 : 0), 0),
-    };
-    const assigned = Object.values(counts).reduce((sum, count) => sum + count, 0);
-    return { total, counts: { ...counts, available: Math.max(0, total - assigned) } };
-  };
-
   // Friday - Sunday bookings ON/OFF
   const applyStatusDistribution = async (item, total, counts) => {
     setStatusBusy(true);
@@ -244,8 +235,7 @@ const StaffEquipment = () => {
     return true;
   };
   const requestStatusChange = (item) => {
-    const group = statusGroupFor(item);
-    const initial = statusCountsFor(group);
+    const initial = equipmentStatusCountsOf([item]);
     setStatusChange({ item, ...initial });
   };
 

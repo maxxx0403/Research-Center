@@ -9,8 +9,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { logCatalogAction } from '@/lib/activityLog';
 import CatalogPagination from '@/components/CatalogPagination';
 import { catalogDuplicateErrorMessage, findDuplicateEquipment } from '@/lib/catalogValidation';
-import { addEquipmentOrMerge, updateEquipmentOrMerge, downloadEquipmentListExcel, printEquipmentList, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, EQUIPMENT_STATUSES, equipmentStatusLabel, changeEquipmentStatus, PARTIAL_STATUSES, canSplitStatus, needsCount, statusOptionsFor, RETURN_FROM_USE } from '@/lib/equipmentAvailability';
-import StatusCountDialog from '@/components/StatusCountDialog';
+import { addEquipmentOrMerge, updateEquipmentOrMerge, downloadEquipmentListExcel, printEquipmentList, availableNowOf, stockLevelOf, inUseNowOf, damagedCountOf, maintenanceCountOf, underRepairCountOf, equipmentStatusLabel, equipmentStatusCountsOf, saveEquipmentStatusDistribution } from '@/lib/equipmentAvailability';
+import EquipmentStatusDistributionDialog from '@/components/EquipmentStatusDistributionDialog';
 import { useCurrentEquipmentStock } from '@/hooks/useEquipmentAvailability';
 import { EquipmentStockAlert, EquipmentStockBadge } from '@/components/StatusBadge';
 import { EQUIPMENT_CATEGORIES, categoryOf } from '@/lib/equipmentCategories';
@@ -141,6 +141,21 @@ const AdminEquipment = () => {
     };
 
     if (editTarget) {
+      const { counts } = equipmentStatusCountsOf([editTarget]);
+      const assigned = counts.in_use + counts.under_repair + counts.damaged + counts.maintenance;
+      if (qty < assigned) {
+        setSaving(false);
+        toast.error(`Quantity cannot be less than the ${assigned} units already assigned to other statuses.`);
+        return;
+      }
+      if (!editTarget.is_serialized && form.is_serialized && assigned > 0) {
+        setSaving(false);
+        toast.error('Return all units to Available before converting this equipment to serialized units.');
+        return;
+      }
+    }
+
+    if (editTarget) {
       const { data, error, merged, mergedInto, extraRows } = await updateEquipmentOrMerge(editTarget, payload);
       setSaving(false);
       if (error) { toast.error(catalogDuplicateErrorMessage(error, 'update')); return; }
@@ -193,25 +208,45 @@ const AdminEquipment = () => {
     setPage(1);
   };
 
-  // Status change: when only some units change, ask how many first.
-  const applyStatusChange = async (item, newStatus, count) => {
-    setStatusBusy(true);
-    const { data, created, error } = await changeEquipmentStatus(item, newStatus, count);
-    setStatusBusy(false);
-    if (error) { toast.error(error.message || 'Failed to update status'); return false; }
-    setEquipment((prev) => {
-      const next = prev.map((eq) => (eq.id === item.id ? { ...eq, ...data } : eq));
-      return created ? [...next, created] : next;
-    });
-    toast.success(created ? `${created.quantity} unit(s) marked ${equipmentStatusLabel(newStatus)}` : `Status updated to ${equipmentStatusLabel(newStatus)}`);
-    return true;
-  };
-  const requestStatusChange = (item, newStatus) => {
-    if (needsCount(item, newStatus)) {
-      setStatusChange({ item, newStatus });
+  const reloadEquipment = async () => {
+    const { data, error } = await supabase
+      .from('equipment')
+      .select('*, laboratories(lab_name, lab_code, floor)')
+      .order('name');
+    if (error) {
+      toast.error(`Could not refresh equipment: ${error.message}`);
       return;
     }
-    applyStatusChange(item, newStatus, null);
+    setEquipment(data || []);
+  };
+
+  const applyStatusDistribution = async (item, total, counts) => {
+    setStatusBusy(true);
+    let data;
+    let error;
+    try {
+      ({ data, error } = await saveEquipmentStatusDistribution(item, counts, total));
+    } catch (err) {
+      error = err;
+    }
+    setStatusBusy(false);
+    if (error) {
+      toast.error(error.message || 'Failed to update status');
+      await reloadEquipment();
+      return false;
+    }
+    setEquipment((prev) => prev.map((eq) => eq.id === item.id ? (data?.[0] || eq) : eq));
+    const finalCounts = { ...counts, available: total - Object.values(counts).reduce((sum, count) => sum + count, 0) };
+    const detail = Object.entries(finalCounts)
+      .map(([status, count]) => `${equipmentStatusLabel(status)}: ${count}`)
+      .join(', ');
+    logCatalogAction({ userId: user?.id, type: 'equipment', verb: 'Updated', item, laboratoryIds: [item.laboratory_id], detail: `Status quantities: ${detail}` });
+    toast.success(`${item.name} status quantities updated.`);
+    return true;
+  };
+  const requestStatusChange = (item) => {
+    const initial = equipmentStatusCountsOf([item]);
+    setStatusChange({ item, ...initial });
   };
 
   const handleDelete = async () => {
@@ -374,9 +409,7 @@ const AdminEquipment = () => {
                           {
                             label: 'Change status',
                             icon: RefreshCw,
-                            value: e.status,
-                            options: statusOptionsFor(e),
-                            onChange: (newStatus) => requestStatusChange(e, newStatus === RETURN_FROM_USE ? 'available' : newStatus),
+                            onClick: () => requestStatusChange(e),
                           },
                           { separator: true },
                           { label: 'Delete', icon: Trash2, destructive: true, onClick: () => setDeleteTarget(e) },
@@ -487,13 +520,15 @@ const AdminEquipment = () => {
       )}
 
       {statusChange && (
-        <StatusCountDialog
+        <EquipmentStatusDistributionDialog
+          key={statusChange.item.id}
           item={statusChange.item}
-          newStatus={statusChange.newStatus}
+          total={statusChange.total}
+          initialCounts={statusChange.counts}
           busy={statusBusy}
           onClose={() => setStatusChange(null)}
-          onConfirm={async (count) => {
-            const ok = await applyStatusChange(statusChange.item, statusChange.newStatus, count);
+          onConfirm={async (counts) => {
+            const ok = await applyStatusDistribution(statusChange.item, statusChange.total, counts);
             if (ok) setStatusChange(null);
           }}
         />

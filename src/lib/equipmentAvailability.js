@@ -58,9 +58,49 @@ export const equipmentStatusLabel = (status) =>
   EQUIPMENT_STATUSES.find((s) => s.value === status)?.label
   || String(status || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
+export const equipmentUnavailableLabel = (item) => {
+  const unavailable = [
+    ['in_use', inUseStatusCountOf],
+    ['under_repair', underRepairCountOf],
+    ['damaged', damagedCountOf],
+    ['maintenance', maintenanceCountOf],
+  ].filter(([, countOf]) => countOf(item) > 0)
+    .map(([status]) => equipmentStatusLabel(status));
+  return unavailable.length ? unavailable.join(' / ') : equipmentStatusLabel(item?.status);
+};
+
+const quantityOf = (item) => Math.max(0, Number(item?.quantity) || 0);
+const storedStatusCountOf = (item, field, legacyStatus) => {
+  const storedCount = item?.[field];
+  if (storedCount !== null && storedCount !== undefined) return Math.max(0, Number(storedCount) || 0);
+  return item?.status === legacyStatus ? quantityOf(item) : 0;
+};
+
+export const inUseStatusCountOf = (item) => storedStatusCountOf(item, 'in_use_quantity', 'in_use');
+export const underRepairCountOf = (item) => storedStatusCountOf(item, 'under_repair_quantity', 'under_repair');
+export const damagedCountOf = (item) => storedStatusCountOf(item, 'damaged_quantity', 'damaged');
+export const maintenanceCountOf = (item) => storedStatusCountOf(item, 'maintenance_quantity', 'maintenance');
+export const availableStatusCountOf = (item) => Math.max(
+  0,
+  quantityOf(item) - inUseStatusCountOf(item) - underRepairCountOf(item) - damagedCountOf(item) - maintenanceCountOf(item)
+);
+
+export const equipmentStatusCountsOf = (group) => {
+  const total = (group || []).reduce((sum, item) => sum + quantityOf(item), 0);
+  const counts = {
+    in_use: (group || []).reduce((sum, item) => sum + inUseStatusCountOf(item), 0),
+    under_repair: (group || []).reduce((sum, item) => sum + underRepairCountOf(item), 0),
+    damaged: (group || []).reduce((sum, item) => sum + damagedCountOf(item), 0),
+    maintenance: (group || []).reduce((sum, item) => sum + maintenanceCountOf(item), 0),
+  };
+  const assigned = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  return { total, counts: { ...counts, available: Math.max(0, total - assigned) } };
+};
+
 // Statuses that cannot be reserved (not counted as available units).
 export const OUT_OF_SERVICE_STATUSES = ['under_repair', 'damaged', 'maintenance'];
-export const isOutOfService = (item) => OUT_OF_SERVICE_STATUSES.includes(item?.status);
+export const isOutOfService = (item) =>
+  quantityOf(item) > 0 && availableStatusCountOf(item) === 0;
 
 export const stockLevelOf = (item, stock) => {
   const entry = stock?.[item.id];
@@ -83,23 +123,13 @@ export const lowStockLevelOf = (item) => {
 // Units that can be borrowed right now (0 when Under Repair / Lost or Damaged / For Maintenance).
 export const availableNowOf = (item, stock) => {
   if (isOutOfService(item)) return 0;
-  return stock?.[item.id]?.available ?? null;
+  return stock?.[item.id]?.available ?? availableStatusCountOf(item);
 };
 
 // Units being used right now.
-// A row whose status is In Use counts its own units (units split off as In Use);
-// other rows count the units borrowed right now through reservations.
 export const inUseNowOf = (item, stock) => {
-  if (item?.status === 'in_use') return Number(item.quantity) || 0;
-  // Units marked In Use on this row (in_use_quantity) + units borrowed through reservations.
-  return (Number(item?.in_use_quantity) || 0) + (stock?.[item?.id]?.inUse ?? 0);
+  return inUseStatusCountOf(item) + (stock?.[item?.id]?.inUse ?? 0);
 };
-
-// Units marked Under Repair / Lost or Damaged / For Maintenance (the status covers the whole item).
-const unitsIf = (item, status) => (item?.status === status ? Number(item.quantity) || 0 : 0);
-export const underRepairCountOf = (item) => unitsIf(item, 'under_repair');
-export const damagedCountOf = (item) => unitsIf(item, 'damaged');
-export const maintenanceCountOf = (item) => unitsIf(item, 'maintenance');
 
 // ---------------------------------------------------------------------------
 // Equipment list: Export Excel + Print (inventory monitoring)
@@ -456,6 +486,7 @@ export const changeEquipmentStatus = async (target, newStatus, count) => {
 
 export const saveEquipmentStatusDistribution = async (target, counts, expectedTotal) => {
   const quantityOf = (item) => Math.max(0, Number(item.quantity) || 0);
+  const total = quantityOf(target);
   const requested = Object.fromEntries(
     ['in_use', 'under_repair', 'damaged', 'maintenance'].map((status) => [
       status,
@@ -464,100 +495,29 @@ export const saveEquipmentStatusDistribution = async (target, counts, expectedTo
   );
   const assigned = Object.values(requested).reduce((sum, count) => sum + count, 0);
 
-  if (target.is_serialized) {
-    const total = quantityOf(target);
-    if (expectedTotal != null && expectedTotal !== total) {
-      return { error: { message: 'Equipment quantity changed. Refresh the list and try again.' } };
-    }
-    if (assigned > total) return { error: { message: `Status quantities cannot exceed the total quantity of ${total}.` } };
-    const nextStatus = Object.entries(requested).find(([, count]) => count > 0)?.[0] || 'available';
-    const { data, error } = await supabase
-      .from('equipment')
-      .update({ status: nextStatus, available_quantity: nextStatus === 'available' ? total : 0 })
-      .eq('id', target.id)
-      .select(EQUIPMENT_SELECT)
-      .single();
-    return { data: data ? [data] : [], error };
-  }
-
-  let query = supabase.from('equipment').select(EQUIPMENT_SELECT)
-    .eq('name', target.name);
-  query = target.brand == null ? query.is('brand', null) : query.eq('brand', target.brand);
-  query = target.model == null ? query.is('model', null) : query.eq('model', target.model);
-  query = target.laboratory_id == null ? query.is('laboratory_id', null) : query.eq('laboratory_id', target.laboratory_id);
-  const { data: fetched, error: fetchError } = await query;
-  if (fetchError) return { error: fetchError };
-
-  let rows = (fetched || []).filter((row) => !row.is_serialized);
-  if (!rows.length) return { error: { message: 'Equipment record not found. Refresh the list and try again.' } };
-  const groupTotal = rows.reduce((sum, row) => sum + quantityOf(row), 0);
-  if (expectedTotal != null && expectedTotal !== groupTotal) {
+  if (expectedTotal != null && expectedTotal !== total) {
     return { error: { message: 'Equipment quantity changed. Refresh the list and try again.' } };
   }
-  if (assigned > groupTotal) {
-    return { error: { message: `Status quantities cannot exceed the total quantity of ${groupTotal}.` } };
+  if (assigned > total) {
+    return { error: { message: `Status quantities cannot exceed the total quantity of ${total}.` } };
   }
 
-  for (const row of rows) {
-    if (row.status === 'available') continue;
-    const quantity = quantityOf(row);
-    const { data, error } = await supabase
-      .from('equipment')
-      .update({ status: 'available', available_quantity: quantity })
-      .eq('id', row.id)
-      .select(EQUIPMENT_SELECT)
-      .single();
-    if (error) return { error };
-    rows = rows.map((current) => current.id === row.id ? data : current);
+  const { data, error } = await supabase
+    .from('equipment')
+    .update({
+      status: 'available',
+      in_use_quantity: requested.in_use,
+      under_repair_quantity: requested.under_repair,
+      damaged_quantity: requested.damaged,
+      maintenance_quantity: requested.maintenance,
+      available_quantity: total - assigned,
+    })
+    .eq('id', target.id)
+    .eq('quantity', total)
+    .select(EQUIPMENT_SELECT)
+    .single();
+  if (error?.code === 'PGRST116') {
+    return { error: { message: 'Equipment quantity changed. Refresh the list and try again.' } };
   }
-
-  for (const row of [...rows]) {
-    const inUse = Math.max(0, Number(row.in_use_quantity) || 0);
-    if (!inUse) continue;
-    const { error } = await supabase.rpc('adjust_units_in_use', {
-      p_id: row.id,
-      p_delta: -inUse,
-    });
-    if (error) return { error };
-    rows = rows.map((current) => current.id === row.id
-      ? { ...current, in_use_quantity: 0, available_quantity: quantityOf(current) }
-      : current);
-  }
-
-  for (const status of PARTIAL_STATUSES) {
-    let remaining = requested[status];
-    const sources = rows.filter((row) => row.status === 'available');
-    for (const source of sources) {
-      if (remaining <= 0) break;
-      const sourceQuantity = quantityOf(source);
-      if (!sourceQuantity) continue;
-      const count = Math.min(remaining, sourceQuantity);
-      const { data, created, error } = await changeEquipmentStatus(source, status, count);
-      if (error) return { error };
-      rows = rows.map((row) => row.id === source.id ? { ...row, ...data } : row);
-      if (created) rows = [...rows, created];
-      remaining -= count;
-    }
-    if (remaining > 0) {
-      return { error: { message: `Could not assign all requested units to ${equipmentStatusLabel(status)}.` } };
-    }
-  }
-
-  let inUseRemaining = requested.in_use;
-  const availableRows = rows.filter((row) => row.status === 'available');
-  for (const source of availableRows) {
-    if (inUseRemaining <= 0) break;
-    const sourceQuantity = quantityOf(source);
-    if (!sourceQuantity) continue;
-    const count = Math.min(inUseRemaining, sourceQuantity);
-    const { data, error } = await changeEquipmentStatus(source, 'in_use', count);
-    if (error) return { error };
-    rows = rows.map((row) => row.id === source.id ? { ...row, ...data } : row);
-    inUseRemaining -= count;
-  }
-  if (inUseRemaining > 0) {
-    return { error: { message: 'Could not assign all requested units to Borrowed / In Use.' } };
-  }
-
-  return { data: rows, error: null };
+  return { data: data ? [data] : [], error };
 };

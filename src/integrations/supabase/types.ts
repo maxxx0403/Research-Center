@@ -19,36 +19,48 @@ export type Database = {
           available_quantity: number
           brand: string | null
           created_at: string
+          damaged_quantity: number
           id: number
+          in_use_quantity: number
           laboratory_id: number | null
+          maintenance_quantity: number
           model: string | null
           name: string
           quantity: number
           status: string
+          under_repair_quantity: number
           updated_at: string
         }
         Insert: {
           available_quantity?: number
           brand?: string | null
           created_at?: string
+          damaged_quantity?: number
           id?: number
+          in_use_quantity?: number
           laboratory_id?: number | null
+          maintenance_quantity?: number
           model?: string | null
           name: string
           quantity?: number
           status?: string
+          under_repair_quantity?: number
           updated_at?: string
         }
         Update: {
           available_quantity?: number
           brand?: string | null
           created_at?: string
+          damaged_quantity?: number
           id?: number
+          in_use_quantity?: number
           laboratory_id?: number | null
+          maintenance_quantity?: number
           model?: string | null
           name?: string
           quantity?: number
           status?: string
+          under_repair_quantity?: number
           updated_at?: string
         }
         Relationships: [
